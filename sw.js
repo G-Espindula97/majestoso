@@ -2,7 +2,7 @@
    - deixa o site instalável como app
    - guarda uma cópia das telas para abrir mesmo com internet ruim (sempre tenta a rede primeiro)
    - recebe as notificações (push) e abre o site no lugar certo ao tocar */
-const CACHE = 'majestoso-v5';
+const CACHE = 'majestoso-v6';
 const BASE = ['./', 'index.html', 'styles.css', 'app.js', 'up.js', 'config.js', 'logo.svg', 'manifest.webmanifest', 'icons/i192.png', 'icons/i512.png'];
 
 self.addEventListener('install', e => {
@@ -25,7 +25,7 @@ self.addEventListener('push', e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch (x) { d = { texto: e.data && e.data.text() }; }
   const titulo = d.titulo || 'MAJESTOSO';
-  e.waitUntil(self.registration.showNotification(titulo, {
+  const mostrar = self.registration.showNotification(titulo, {
     body: d.texto || '',
     icon: 'icons/i192.png',
     tag: d.tag || undefined,
@@ -33,8 +33,25 @@ self.addEventListener('push', e => {
     vibrate: d.guerra ? [300, 120, 300, 120, 600] : [200, 80, 200],
     requireInteraction: !!d.guerra,
     data: { url: d.url || '#/avisos' },
-  }));
+  });
+  e.waitUntil(mostrar.then(() => recibo(d.envio, true, ''), x => recibo(d.envio, false, String(x && x.message || x))));
 });
+
+// recibo de entrega: o aparelho avisa o banco que a notificação chegou (e se conseguiu mostrar).
+// Usa só a chave pública do site; o banco só aceita aparelho cadastrado.
+const NUVEM = 'https://yflaautspmxslivcclbf.supabase.co', CHAVE = 'sb_publishable_MnFUQO7l-xA8btCL-dCwWA_PnkreFvr';
+async function recibo(envio, mostrou, erro) {
+  try {
+    const s = await self.registration.pushManager.getSubscription();
+    if (!s) return;
+    const permissao = self.Notification ? self.Notification.permission : '?';
+    await fetch(NUVEM + '/rest/v1/rpc/push_recibo', {
+      method: 'POST',
+      headers: { apikey: CHAVE, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ep: s.endpoint, envio: envio || '', mostrou, permissao, erro }),
+    });
+  } catch (x) {}
+}
 
 self.addEventListener('notificationclick', e => {
   e.notification.close();
