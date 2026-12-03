@@ -276,6 +276,8 @@ const emblem = (c, cls = 'emblem') => `<svg class="${cls}" viewBox="0 0 100 110"
 const clanPill = c => c ? `<span style="--c:${esc(c.cor)}"><i class="dot"></i>${esc(c.nome)}</span>` : '—';
 const cargoPill = c => c ? `<span class="pill ${c.lideranca ? 'lead' : ''}">${esc(c.icone || '')} ${esc(c.nome)}</span>` : '—';
 const medal = i => ['🥇', '🥈', '🥉'][i] || '';
+// posição no ranking: a aliança não usa o 13, ele aparece como 12+1 (depois segue 14, 15…)
+const posTxt = n => n === 13 ? '12+1' : String(n);
 const ui = { ctx: DB.clans[0]?.id, sel: null, rkSort: 'total', rkBusca: '', geral: false, famaBusca: '', admTab: 'membros', admClan: DB.clans[0]?.id || '', admBusca: '', avTipo: '*', contaBusca: '', contaFiltro: '' };
 
 function podium(list, key, label) {
@@ -324,7 +326,7 @@ pages.inicio = () => {
         <span>👑 Líder: <b>${esc(L?.nome || '—')}</b></span>
         <span>🦖 <b>${t.n}</b> membros</span>
         <span>⭐ Level médio <b>${t.level.toFixed(1).replace('.', ',')}</b></span>
-        ${t.total ? `<span>🏆 <b>${pos + 1}º</b> entre os clãs</span>` : ''}
+        ${t.total ? `<span>🏆 <b>${posTxt(pos + 1)}º</b> entre os clãs</span>` : ''}
       </div>
     </div>
   </section>
@@ -392,7 +394,7 @@ function comparativo() {
   const rows = clasRank('total'), adm = isAdmin();
   return `<h2 class="h-sec">Comparativo dos clãs</h2>
   <div class="tbl-wrap"><table><thead><tr><th>#</th><th>Clã</th><th class="n">Membros</th><th class="n">Ataque</th><th class="n">Defesa</th><th class="n">Conflito</th><th class="n">Total</th>${adm ? '<th class="n">Estoque fama</th>' : ''}</tr></thead><tbody>
-  ${rows.map((r, i) => `<tr><td class="pos">${i + 1}</td><td>${clanPill(r.c)}</td><td class="n">${r.n}</td><td class="n atk">${fmt(r.ataque)}</td><td class="n def">${fmt(r.defesa)}</td><td class="n cfl">${fmt(r.conflito)}</td><td class="n tot">${fmt(r.total)}</td>${adm ? `<td class="n">${fmt(r.c.fama)}</td>` : ''}</tr>`).join('')}
+  ${rows.map((r, i) => `<tr><td class="pos">${posTxt(i + 1)}</td><td>${clanPill(r.c)}</td><td class="n">${r.n}</td><td class="n atk">${fmt(r.ataque)}</td><td class="n def">${fmt(r.defesa)}</td><td class="n cfl">${fmt(r.conflito)}</td><td class="n tot">${fmt(r.total)}</td>${adm ? `<td class="n">${fmt(r.c.fama)}</td>` : ''}</tr>`).join('')}
   </tbody></table></div>`;
 }
 
@@ -406,7 +408,7 @@ pages.clas = () => {
   const cards = rank.map((r, i) => {
     const ok = podeVer(r.c.id), on = !ui.geral && r.c.id === sel.id;
     return `<button class="ccard ${on ? 'on' : ''} ${ok ? '' : 'locked'}" data-selclan="${r.c.id}" style="--c:${esc(r.c.cor)}" aria-pressed="${on}" ${ok ? '' : 'aria-disabled="true"'}>
-      <span class="ccard-pos">${r[k] ? (medal(i) || (i + 1) + 'º') : (i + 1) + 'º'}</span>
+      <span class="ccard-pos">${r[k] ? (medal(i) || posTxt(i + 1) + 'º') : posTxt(i + 1) + 'º'}</span>
       ${emblem(r.c)}
       <span class="ccard-name">${esc(r.c.nome)}</span>
       <span class="ccard-score"><b>${fmt(r[k])}</b><small>${SCORE[k]}</small></span>
@@ -433,7 +435,7 @@ pages.clas = () => {
         <input class="inp search" id="rkBusca" placeholder="Buscar membro…" value="${esc(ui.rkBusca)}"></div>
       ${podium(list, k, m => ui.geral ? (clanById(m.clanId)?.nome || '') : (cargoById(m.cargoId)?.nome || ''))}
       <div class="tbl-wrap"><table><thead><tr><th>#</th><th>Membro</th>${ui.geral ? '<th>Clã</th>' : ''}<th>Cargo</th><th>Gabinete</th><th class="n">Lv</th>${th('ataque', 'Ataque')}${th('defesa', 'Defesa')}${th('conflito', 'Conflito')}${th('total', 'Total')}</tr></thead><tbody>
-      ${shown.map(m => { const i = pos.get(m.id); return `<tr class="top${i + 1}"><td class="pos">${val(m, k) ? (medal(i) || i + 1) : i + 1}</td><td><b>${esc(m.nome)}</b></td>${ui.geral ? `<td>${clanPill(clanById(m.clanId))}</td>` : ''}<td>${cargoPill(cargoById(m.cargoId))}</td><td>${gabPill(m.gabinete)}</td><td class="n">${m.level || '—'}</td><td class="n atk">${fmt(m.ataque)}</td><td class="n def">${fmt(m.defesa)}</td><td class="n cfl">${fmt(m.conflito)}</td><td class="n tot">${fmt(total(m))}</td></tr>`; }).join('') || '<tr><td colspan="10" class="empty">Nenhum membro encontrado.</td></tr>'}
+      ${shown.map(m => { const i = pos.get(m.id); return `<tr class="top${i + 1}"><td class="pos">${val(m, k) ? (medal(i) || posTxt(i + 1)) : posTxt(i + 1)}</td><td><b>${esc(m.nome)}</b></td>${ui.geral ? `<td>${clanPill(clanById(m.clanId))}</td>` : ''}<td>${cargoPill(cargoById(m.cargoId))}</td><td>${gabPill(m.gabinete)}</td><td class="n">${m.level || '—'}</td><td class="n atk">${fmt(m.ataque)}</td><td class="n def">${fmt(m.defesa)}</td><td class="n cfl">${fmt(m.conflito)}</td><td class="n tot">${fmt(total(m))}</td></tr>`; }).join('') || '<tr><td colspan="10" class="empty">Nenhum membro encontrado.</td></tr>'}
       </tbody></table></div>
     </section>`;
 };

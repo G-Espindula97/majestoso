@@ -149,7 +149,7 @@ td.n,th.n{text-align:right;font:600 17px var(--num);font-variant-numeric:tabular
 th.n{font:700 12px var(--ui)}
 td.atk{color:var(--atk)}td.def{color:var(--def)}td.cfl{color:var(--cfl)}
 td.tot{color:var(--gold-hi);font-weight:700}
-td.pos{font:700 18px var(--num);color:var(--dim);width:48px}
+td.pos{font:700 18px var(--num);color:var(--dim);width:48px;white-space:nowrap}
 tr.top1 td.pos{color:#ffd54a}tr.top2 td.pos{color:#d7dde4}tr.top3 td.pos{color:#e0965a}
 .pill{display:inline-block;padding:3px 9px;border-radius:99px;font-size:12px;font-weight:700;letter-spacing:.04em;border:1px solid var(--line-2);color:var(--gold-hi);background:rgba(212,166,64,.08)}
 .pill.lead{border-color:rgba(255,90,42,.5);color:#ffb29a;background:rgba(255,90,42,.1)}
