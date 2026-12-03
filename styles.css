@@ -406,3 +406,7 @@ body.guerra .bell{border-color:#ff4d3a;box-shadow:0 0 18px rgba(255,77,58,.5)}
 .busca-contas{position:sticky;top:64px;z-index:5;display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:14px 0 10px;padding:10px;background:var(--bg,#0b0d10);border:1px solid rgba(212,166,64,.35);border-radius:12px}
 .busca-contas #buscaConta{flex:1 1 260px;font-size:16px;padding:12px 14px}
 .busca-contas .sel{flex:0 0 auto;width:auto}
+.row-acts{display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.link-show{width:100%;font-size:13px;margin:6px 0 10px}
+.th-site{color:var(--gold,#e8b64c)}
+#tblContas select[data-papel]{border-color:rgba(232,182,76,.6)}

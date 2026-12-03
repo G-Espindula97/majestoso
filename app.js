@@ -201,7 +201,7 @@ const sess = () => getSess();
 const isAdmin = () => sess()?.tipo === 'admin';
 const isMaster = () => !!sess()?.master; // admin master: o único que mexe nas contas
 // nível da conta mostrado/escolhido na tela de contas
-const NIVEIS = { master: '⭐ Admin master', admin: '👑 Admin', staff: '🛡️ Staff', membro: '🦖 Membro' };
+const NIVEIS = { master: '⭐ Admin master', admin: '👑 Admin', staff: '🛡️ Staff', membro: '👤 Membro' };
 const nivel = a => a.master && papel(a) === 'admin' ? 'master' : papel(a);
 async function logout() {
   try { await sb?.auth.signOut(); } catch (e) {}
@@ -492,6 +492,48 @@ pages.fama = () => {
 };
 
 /* ---------- login único: a conta decide se é admin ou membro ---------- */
+// mostra o link de convite para o master copiar e mandar ao membro
+function mostrarLink(user, url) {
+  const msg = `Fala ${user}! Crie sua senha do site da MAJESTOSO por este link (vale 7 dias e só funciona uma vez):\n${url}`;
+  const bg = document.createElement('div'); bg.className = 'cf-bg';
+  bg.innerHTML = `<div class="cf card" role="alertdialog" aria-modal="true" aria-labelledby="lkT"><p id="lkT">Link de <b>${esc(user)}</b>:</p>
+    <input class="inp link-show" readonly value="${esc(url)}" aria-label="Link de convite">
+    <p class="muted">Mande para ele. Ao abrir, o usuário já vem preenchido: ele cria a senha e já entra. Serve para o primeiro acesso e para trocar a senha.
+    Vale <b>uma vez</b> e expira em <b>7 dias</b>; gerar outro link cancela este.</p>
+    <div class="cf-btns"><button class="btn" data-pw="copiar">Copiar mensagem</button><button class="btn gold" data-pw="ok">Pronto</button></div></div>`;
+  const fim = () => { bg.remove(); document.removeEventListener('keydown', tecla, true); };
+  const tecla = ev => { if (ev.key === 'Escape') { ev.stopPropagation(); fim(); } };
+  bg.addEventListener('click', async ev => {
+    ev.stopPropagation(); const b = ev.target.closest('[data-pw]');
+    if (b?.dataset.pw === 'copiar') { try { await navigator.clipboard.writeText(msg); toast('Mensagem com o link copiada'); } catch (e) { bg.querySelector('.link-show').select(); toast('Não deu para copiar; selecione o link'); } }
+    else if (b?.dataset.pw === 'ok') fim();
+  });
+  bg.querySelector('.link-show').addEventListener('focus', ev => ev.target.select());
+  document.addEventListener('keydown', tecla, true);
+  document.body.appendChild(bg); bg.querySelector('[data-pw="copiar"]').focus();
+}
+// página aberta pelo link de convite: #/convite/<token>
+pages.convite = () => {
+  const tok = route().slice('convite/'.length);
+  if (!PRONTO) return '<div class="login-wrap"><div class="login"><img src="logo.svg" alt=""><h2>MAJESTOSO</h2><p class="muted">Carregando…</p></div></div>';
+  if (ui.convite?.tok !== tok) {
+    ui.convite = { tok, carregando: true };
+    sb.rpc('ver_convite', { tok }).then(({ data }) => { ui.convite = { tok, user: data || null }; render(); }, () => { ui.convite = { tok, user: null }; render(); });
+  }
+  const c = ui.convite;
+  if (c.carregando) return '<div class="login-wrap"><div class="login"><img src="logo.svg" alt=""><h2>MAJESTOSO</h2><p class="muted">Abrindo o link…</p></div></div>';
+  if (!c.user) return `<div class="login-wrap"><div class="login"><img src="logo.svg" alt=""><h2>MAJESTOSO</h2>
+    <p class="err">Esse link não vale mais: já foi usado ou passou de 7 dias.</p><p class="muted hint">Peça um link novo para a liderança.</p>
+    <a class="btn gold" href="#/inicio">Ir para o login</a></div></div>`;
+  return `<div class="login-wrap"><form class="login" id="conviteForm">
+    <img src="logo.svg" alt=""><h2>MAJESTOSO</h2><div class="lk">Crie sua senha</div>
+    <label for="cvUser">Usuário</label><input class="inp" id="cvUser" value="${esc(c.user)}" readonly autocomplete="username">
+    <label for="cvPass">Nova senha</label><input class="inp" id="cvPass" name="nova" type="password" required minlength="6" autocomplete="new-password">
+    <label for="cvPass2">Confirmar senha</label><input class="inp" id="cvPass2" name="nova2" type="password" required minlength="6" autocomplete="new-password">
+    <button class="btn gold" type="submit">Criar senha e entrar</button>
+    <p class="muted hint">Mínimo 6 caracteres. Guarde bem: para entrar depois é só usar o usuário <b>${esc(c.user)}</b> e essa senha.</p>
+    <div class="err" id="cvErr" role="alert"></div></form></div>`;
+};
 pages.login = () => {
   if (!PRONTO) return '<div class="login-wrap"><div class="login"><img src="logo.svg" alt=""><h2>MAJESTOSO</h2><p class="muted">Carregando…</p></div></div>';
   const primeiro = PRIMEIRO;
@@ -602,7 +644,7 @@ const admin = {
     const comConta = new Set(DB.admins.map(a => a.membroId).filter(Boolean));
     const faltam = DB.membros.filter(m => !comConta.has(m.id)).length;
     const semSenha = contas.filter(a => !a.senhaOk).length;
-    return `<div class="note">Cada membro tem uma conta e o <b>usuário é o nick</b> dele. O <b>Tipo</b> define o acesso: <b>Admin master</b> (só ele vê esta tela), <b>Admin</b> vê e edita tudo (inclusive a fama), <b>Staff</b> e <b>Membro</b> veem só o próprio clã. O <b>Cargo no jogo</b> é o do personagem ligado.
+    return `<div class="note">Cada membro tem uma conta e o <b>usuário é o nick</b> dele. São <b>dois cargos diferentes</b>: o <b>🔐 Cargo no site</b> define o que a pessoa pode fazer aqui (<b>Admin master</b>: só você, vê esta tela · <b>Admin</b>: vê e edita tudo, inclusive a fama · <b>Staff</b> e <b>Membro</b>: veem só o próprio clã). O <b>🎮 Cargo no jogo</b> é só o cargo do personagem no clã (Líder, Vice…) e aparece no ranking e na liderança.
       Contas marcadas <b>⏳ sem senha</b> ainda não podem entrar: clique em <b>🎲 Gerar senha</b> e mande a senha para o membro.
       Não existe "esqueci a senha": se alguém esquecer, gere outra aqui.</div>
     <div class="busca-contas">
@@ -613,18 +655,18 @@ const admin = {
       <span class="muted">${contas.length} contas · ${semSenha} sem senha</span></div>
     <form class="form-row" id="addConta"><label>Usuário (nick)<input class="inp" name="user" required maxlength="40" autocomplete="off"></label>
       <label>Senha (vazio = gerar depois)<input class="inp" name="pw" type="password" minlength="6" autocomplete="new-password"></label>
-      <label>Tipo<select class="sel" name="papel"><option value="membro">Membro</option><option value="staff">Staff</option><option value="admin">Admin</option></select></label>
+      <label>Cargo no site<select class="sel" name="papel"><option value="membro">👤 Membro</option><option value="staff">🛡️ Staff</option><option value="admin">👑 Admin</option></select></label>
       <label>Clã (para membro)<select class="sel" name="clanId">${clanOpts(ui.ctx)}</select></label>
       <label>Personagem<select class="sel" name="membroId">${membroOpts('')}</select></label>
       <button class="btn gold">+ Criar conta</button></form>
-    <div class="tbl-wrap"><table id="tblContas"><thead><tr><th>Usuário</th><th>Tipo</th><th>Clã</th><th>Personagem</th><th>Cargo no jogo</th><th>Senha</th><th></th></tr></thead><tbody>
+    <div class="tbl-wrap"><table id="tblContas"><thead><tr><th>Usuário</th><th class="th-site">🔐 Cargo no site</th><th>Clã</th><th>Personagem</th><th>🎮 Cargo no jogo</th><th>Senha</th><th></th></tr></thead><tbody>
     ${contas.map(a => `<tr data-busca="${esc([a.user, DB.membros.find(m => m.id === a.membroId)?.nome, clanById(a.clanId)?.nome].map(norm).join(' '))}" data-filtro="${nivel(a)}${a.senhaOk ? '' : ' sem'}"><td><b>${esc(a.user)}</b> ${a.user === me ? '<span class="pill">você</span>' : ''}${a.senhaOk ? '' : ' <span class="pill warn">⏳ sem senha</span>'}</td>
-      <td>${a.id === UID ? `<span class="pill lead">${NIVEIS[nivel(a)]}</span>` : `<select class="sel" data-papel="${a.id}" aria-label="Tipo de ${esc(a.user)}">${Object.entries(NIVEIS).map(([v, l]) => `<option value="${v}" ${v === nivel(a) ? 'selected' : ''}>${l}</option>`).join('')}</select>`}</td>
+      <td>${a.id === UID ? `<span class="pill lead">${NIVEIS[nivel(a)]}</span>` : `<select class="sel" data-papel="${a.id}" aria-label="Cargo no site de ${esc(a.user)}">${Object.entries(NIVEIS).map(([v, l]) => `<option value="${v}" ${v === nivel(a) ? 'selected' : ''}>${l}</option>`).join('')}</select>`}</td>
       <td>${papel(a) === 'admin' ? '<span class="muted">todos</span>' : clanPill(clanById(a.clanId))}</td>
       <td><select class="sel" data-ligar="${a.id}" aria-label="Personagem de ${esc(a.user)}">${membroOpts(a.membroId)}</select></td>
       <td>${(m => m ? `<select class="sel" data-cargo="${m.id}" aria-label="Cargo de ${esc(m.nome)} no jogo">${cargoOpts(m.cargoId)}</select>` : '<span class="muted">ligue um personagem</span>')(DB.membros.find(m => m.id === a.membroId))}</td>
       <td><form class="pw-form" data-novasenha="${a.id}">${a.id !== UID ? `<button class="btn sm gold" type="button" data-gerar="${a.id}">🎲 Gerar senha</button>` : ''}<input class="inp" name="pw" type="password" minlength="6" required placeholder="ou digite uma" autocomplete="new-password" style="width:120px"><button class="btn sm">Trocar</button></form></td>
-      <td style="text-align:right">${a.user !== me ? `<button class="btn sm red" data-deladmin="${a.id}">Remover</button>` : ''}</td></tr>`).join('')}
+      <td style="text-align:right">${a.user !== me ? `<span class="row-acts"><button class="btn sm gold" data-link="${a.id}" title="Link para ${esc(a.user)} criar a senha e entrar">🔗 Criar link</button><button class="btn sm red" data-deladmin="${a.id}">Remover</button></span>` : ''}</td></tr>`).join('')}
     </tbody></table></div>`;
   },
   dados() {
@@ -866,7 +908,7 @@ function aplicarGuerra(s) {
 function route() { return (location.hash.replace(/^#\/?/, '') || 'inicio').split('?')[0]; }
 function render(keepFocus) {
   const s = sess();
-  const r = !s ? 'login' : (pages[route()] && route() !== 'login' ? route() : 'inicio');
+  const r = route().startsWith('convite/') ? 'convite' : !s ? 'login' : (pages[route()] && route() !== 'login' ? route() : 'inicio');
   const active = keepFocus && document.activeElement?.id;
   const pos = active && document.activeElement.selectionStart;
   $('#view').innerHTML = pages[r]();
@@ -958,6 +1000,12 @@ document.addEventListener('click', async e => {
     const { error } = await sb.rpc('admin_senha', { alvo: a.id, nova: pw });
     if (error) return toast('Não deu para gerar: ' + error.message);
     a.senhaOk = true; render(); mostrarSenha(a.user, pw);
+  }
+  else if (d.link && isMaster()) {
+    const a = DB.admins.find(x => x.id === d.link); if (!a) return;
+    const { data: tok, error } = await sb.rpc('admin_convite', { alvo: a.id });
+    if (error) return toast('Não deu para criar o link: ' + error.message);
+    mostrarLink(a.user, `${location.href.split('#')[0]}#/convite/${tok}`);
   }
   else if (t.id === 'criarTodas' && isMaster()) {
     t.disabled = true; toast('Criando contas…');
@@ -1057,6 +1105,24 @@ document.addEventListener('change', e => {
 document.addEventListener('submit', async e => {
   e.preventDefault();
   const f = e.target, fd = Object.fromEntries(new FormData(f));
+  if (f.id === 'conviteForm') {
+    const err = $('#cvErr'), c = ui.convite;
+    if (!c?.user) return;
+    if (fd.nova !== fd.nova2) { err.textContent = 'As senhas não conferem.'; return; }
+    err.textContent = 'Criando…';
+    const { data: user, error } = await sb.rpc('usar_convite', { tok: c.tok, nova: fd.nova });
+    if (error) { err.textContent = /inválido|expirado/.test(error.message) ? 'Esse link não vale mais. Peça outro.' : 'Não deu: ' + error.message; return; }
+    if (UID) { try { await sb.auth.signOut(); } catch (x) {} UID = null; DB.admins = []; if (canal) { try { sb.removeChannel(canal); } catch (x) {} canal = null; } }
+    const { data, error: e2 } = await sb.auth.signInWithPassword({ email: await emailDe(user), password: fd.nova });
+    ui.convite = null;
+    if (e2) { location.hash = '#/inicio'; render(); toast('Senha criada! Entre com ela.'); return; }
+    UID = data.user.id;
+    try { await entrarNaNuvem(); } catch (x) { toast('Erro ao carregar os dados: ' + x.message); }
+    const a = minhaConta();
+    if (a && papel(a) !== 'admin') { ui.sel = a.clanId; ui.ctx = a.clanId; }
+    location.hash = '#/inicio'; render(); toast('Senha criada! Bem-vindo, ' + user);
+    return;
+  }
   if (f.id === 'loginForm') {
     const err = $('#lgErr'), pw = $('#lgPass').value, user = $('#lgUser').value.trim();
     if (!sb) { err.textContent = 'Banco de dados não configurado (config.js).'; return; }
@@ -1079,7 +1145,7 @@ document.addEventListener('submit', async e => {
     try { await entrarNaNuvem(); } catch (x) { err.textContent = 'Erro ao carregar os dados: ' + x.message; return; }
     const a = minhaConta();
     if (!a || !sess()) { await logout(); toast('Essa conta não tem acesso. Fale com um admin.'); return; }
-    if (papel(a) === 'membro') { ui.sel = a.clanId; ui.ctx = a.clanId; }
+    if (papel(a) !== 'admin') { ui.sel = a.clanId; ui.ctx = a.clanId; }
     location.hash = '#/inicio'; render(); toast('Bem-vindo, ' + a.user);
     return;
   }
