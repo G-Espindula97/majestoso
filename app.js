@@ -248,7 +248,7 @@ function planoFama(clan) {
 
 /* ---------- UI helpers ---------- */
 let toastT;
-function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('show'), 2000); }
+function toast(t, ms = 2000) { const el = $('#toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('show'), ms); }
 // caixa de confirmação do próprio site (o confirm() do navegador é bloqueado em alguns navegadores/apps)
 function confirmar(msg, ok = 'Confirmar') {
   return new Promise(res => {
@@ -933,10 +933,27 @@ async function ativarPush() {
   if (await Notification.requestPermission() !== 'granted') { atualizarApp(); return toast('Notificações bloqueadas no navegador'); }
   try {
     const reg = await regSW() || await navigator.serviceWorker.ready;
-    const s = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: chaveVapid(CFG.vapid) });
+    const opc = { userVisibleOnly: true, applicationServerKey: chaveVapid(CFG.vapid) };
+    let s = await reg.pushManager.getSubscription();
+    if (!s) {
+      try { s = await reg.pushManager.subscribe(opc); }
+      catch (e1) {
+        // o serviço de push às vezes falha na 1ª vez: limpa o que sobrou e tenta de novo
+        try { await (await reg.pushManager.getSubscription())?.unsubscribe(); } catch (x) {}
+        await new Promise(r => setTimeout(r, 1500));
+        s = await reg.pushManager.subscribe(opc);
+      }
+    }
     await gravarPush(s);
     toast('🔔 Notificações ativadas neste aparelho');
-  } catch (e) { toast('Não deu para ativar: ' + (e.message || e)); }
+  } catch (e) {
+    const m = String(e?.message || e);
+    if (/push service|registration failed|AbortError/i.test(m + (e?.name || '')))
+      toast(/brave/i.test(navigator.userAgent) || navigator.brave
+        ? 'No Brave: Configurações › Privacidade › ative "Usar os serviços do Google para mensagens push" e tente de novo'
+        : 'O navegador não conseguiu falar com o serviço de notificações. Confira a internet, desligue VPN/bloqueador e tente de novo, ou use o Chrome (Android) ou o Safari (iPhone).', 9000);
+    else toast('Não deu para ativar: ' + m);
+  }
   atualizarApp();
 }
 async function desativarPush(quieto) {
