@@ -967,7 +967,18 @@ function faixaApp() {
   let fechou = false; try { fechou = localStorage.getItem('majestoso:faixaApp') === '1'; } catch (e) {}
   if (fechou || (instalado() && (pushOn || !temPush()))) return '';
   const txt = instalado() ? 'Ative as notificações para receber avisos e a guerra na hora.' : 'Instale o MAJESTOSO no celular e receba avisos e guerra como notificação.';
-  return `<div class="app-faixa" id="appFaixa"><span>📲 ${txt}</span><a class="btn sm gold" href="#/conta">Configurar</a><button class="btn sm" data-app="fecharfaixa" aria-label="Fechar">✕</button></div>`;
+  return `<div class="app-faixa" id="appFaixa"><span>📲 ${txt}</span><button class="btn sm gold" data-app="ir">Configurar</button><button class="btn sm" data-app="fecharfaixa" aria-label="Fechar">✕</button></div>`;
+}
+// leva até o card "App e notificações" em Minha conta e destaca ele
+let irApp = false;
+function mostrarCardApp() {
+  const c = $("#appCard"); if (!c) return;
+  c.scrollIntoView({ behavior: "smooth", block: "center" });
+  c.classList.remove("pisca"); void c.offsetWidth; c.classList.add("pisca");
+}
+function irAoApp() {
+  if (location.hash === "#/conta") return mostrarCardApp();
+  irApp = true; location.hash = "#/conta";
 }
 function atualizarApp() {
   const c = $('#appCard'); if (c) c.innerHTML = cardApp();
@@ -1125,7 +1136,7 @@ function render(keepFocus) {
   filtrarContas(); // mantém a busca da tela de contas depois de cada atualização
   if (active) { const el = document.getElementById(active); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch (e) {} } }
 }
-window.addEventListener('hashchange', () => { $('#nav').classList.remove('open'); render(); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', () => { $('#nav').classList.remove('open'); render(); window.scrollTo(0, 0); if (irApp) { irApp = false; setTimeout(mostrarCardApp, 50); } });
 $('#menuBtn').addEventListener('click', e => { const o = $('#nav').classList.toggle('open'); e.currentTarget.setAttribute('aria-expanded', o); });
 $('#navOut').addEventListener('click', logout);
 
@@ -1138,6 +1149,7 @@ document.addEventListener('click', async e => {
     if (d.app === 'ligar') ativarPush();
     else if (d.app === 'desligar') desativarPush();
     else if (d.app === 'sair') logout();
+    else if (d.app === 'ir') irAoApp();
     else if (d.app === 'fecharfaixa') { try { localStorage.setItem('majestoso:faixaApp', '1'); } catch (x) {} $('#appFaixa')?.remove(); }
     else if (d.app === 'instalar' && pedidoInstalar) { pedidoInstalar.prompt(); const r = await pedidoInstalar.userChoice.catch(() => null); if (r?.outcome === 'accepted') pedidoInstalar = null; atualizarApp(); }
     return;

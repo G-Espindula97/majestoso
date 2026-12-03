@@ -511,3 +511,7 @@ main.wide{max-width:none;padding-left:clamp(16px,2vw,32px);padding-right:clamp(1
   .up-grande b{font-size:38px}
   .up-busca{max-width:none}
 }
+
+/* destaque ao chegar no card do app */
+@keyframes pisca{0%,100%{box-shadow:0 0 0 0 rgba(231,182,86,0)}30%,70%{box-shadow:0 0 0 3px rgba(231,182,86,.9),0 0 28px rgba(231,182,86,.45)}}
+.card.pisca{animation:pisca 1.2s ease 2}
