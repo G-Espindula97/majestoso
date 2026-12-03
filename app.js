@@ -86,7 +86,11 @@ async function emailDe(u) {
   const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(u.trim().toLowerCase()));
   return 'u' + [...new Uint8Array(b)].slice(0, 16).map(x => x.toString(16).padStart(2, '0')).join('') + '@majestoso.app';
 }
-const contaDe = r => ({ id: r.id, user: r.usuario, papel: r.papel, clanId: r.clan_id || undefined, membroId: r.membro_id || undefined, senhaOk: r.senha_ok !== false, master: r.master === true });
+const contaDe = r => ({ id: r.id, user: r.usuario, papel: r.papel, clanId: r.clan_id || undefined, membroId: r.membro_id || undefined, senhaOk: r.senha_ok !== false, master: r.master === true,
+  // sem a coluna no banco (SQL antigo): não trava ninguém na tela de aceite
+  aceite: 'aceite_versao' in r ? (r.aceite_versao || 0) : TERMOS_V, aceiteEm: r.aceite_em || null });
+// versão da política de privacidade + termos; subir o número faz todo mundo aceitar de novo
+const TERMOS_V = 1, TERMOS_DATA = '3 de dezembro de 2026';
 // senha para entregar a um membro: 8 letras/números fáceis de ler (sem 0/O, 1/l/I)
 function senhaNova() {
   const abc = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789', r = crypto.getRandomValues(new Uint8Array(8));
@@ -145,6 +149,7 @@ async function entrarNaNuvem() {
   const r = await baixarEstado();
   if (!aplicarRemoto(r)) { VERSAO = r.versao; if (isAdmin()) subir(); } // banco vazio: um admin sobe os dados deste navegador
   ouvir();
+  checarPush();
 }
 let canal = null, atrasado = false;
 function renderRemoto() {
@@ -186,6 +191,7 @@ const isMaster = () => !!sess()?.master; // admin master: o único que mexe nas 
 const NIVEIS = { master: '⭐ Admin master', admin: '👑 Admin', staff: '🛡️ Staff', membro: '👤 Membro' };
 const nivel = a => a.master && papel(a) === 'admin' ? 'master' : papel(a);
 async function logout() {
+  try { await desativarPush(true); } catch (e) {} // este aparelho para de receber avisos de quem saiu
   try { await sb?.auth.signOut(); } catch (e) {}
   UID = null; DB.admins = [];
   if (canal) { try { sb.removeChannel(canal); } catch (e) {} canal = null; }
@@ -718,6 +724,8 @@ pages.conta = () => {
           <div class="err" id="meErr" role="alert"></div>
         </form>
       </section>
+      <section class="card" id="appCard">${cardApp()}</section>
+      <section class="card">${cardDados(a)}</section>
     </div>`;
 };
 // admin vê todos; membro vê os gerais (todos os clãs) e os do próprio clã
@@ -886,18 +894,218 @@ function aplicarGuerra(s) {
   if (!bg.childElementCount) bg.innerHTML = Array.from({ length: 9 }, (_, i) => `<div class="war-row ${i % 2 ? 'r' : ''}">${'GUERRA · WAR · '.repeat(12)}</div>`).join('');
 }
 
+/* ---------- app instalável (PWA) + notificações ---------- */
+const temPush = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && !!CFG.vapid;
+const instalado = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const ehIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+let swReg = null, pedidoInstalar = null, pushOn = false;
+if ('serviceWorker' in navigator && /^https:|^http:\/\/localhost|^http:\/\/127\./.test(location.href))
+  navigator.serviceWorker.register('sw.js').then(r => { swReg = r; checarPush(); }).catch(() => {});
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); pedidoInstalar = e; atualizarApp(); });
+window.addEventListener('appinstalled', () => { pedidoInstalar = null; atualizarApp(); toast('App instalado!'); });
+const regSW = async () => swReg || (swReg = await navigator.serviceWorker.getRegistration() || null);
+function chaveVapid(b64) {
+  const s = atob((b64 + '='.repeat((4 - b64.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(s, c => c.charCodeAt(0));
+}
+async function gravarPush(s) {
+  const j = s.toJSON();
+  const { error } = await sb.rpc('salvar_push', { ep: j.endpoint, p: j.keys.p256dh, a: j.keys.auth });
+  if (error) throw error;
+  pushOn = true;
+}
+// confere se este aparelho já recebe e regrava no banco (o endereço do aparelho pode mudar)
+async function checarPush() {
+  if (!temPush() || !UID || !sb) return atualizarApp();
+  try {
+    const reg = await regSW(); if (!reg) return;
+    const s = await reg.pushManager.getSubscription();
+    pushOn = !!s && Notification.permission === 'granted';
+    if (pushOn) await gravarPush(s);
+  } catch (e) {}
+  atualizarApp();
+}
+async function ativarPush() {
+  if (!temPush()) return toast(ehIOS() ? 'No iPhone: atualize para iOS 16.4+ e instale o app na Tela de Início' : 'Este navegador não aceita notificações');
+  if (ehIOS() && !instalado()) return toast('No iPhone, primeiro instale o app na Tela de Início');
+  if (await Notification.requestPermission() !== 'granted') { atualizarApp(); return toast('Notificações bloqueadas no navegador'); }
+  try {
+    const reg = await regSW() || await navigator.serviceWorker.ready;
+    const s = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: chaveVapid(CFG.vapid) });
+    await gravarPush(s);
+    toast('🔔 Notificações ativadas neste aparelho');
+  } catch (e) { toast('Não deu para ativar: ' + (e.message || e)); }
+  atualizarApp();
+}
+async function desativarPush(quieto) {
+  if (!temPush()) return;
+  const reg = await regSW(); const s = reg && await reg.pushManager.getSubscription();
+  if (s) { try { await sb?.rpc('remover_push', { ep: s.endpoint }); } catch (e) {} try { await s.unsubscribe(); } catch (e) {} }
+  pushOn = false;
+  if (!quieto) { toast('Notificações desligadas neste aparelho'); atualizarApp(); }
+}
+// manda a notificação para os celulares (Edge Function "notificar"); não trava o site se falhar
+function notificar(body) {
+  if (!sb || !UID) return;
+  sb.functions.invoke('notificar', { body }).then(r => { if (r?.error) console.warn('notificar:', r.error); }).catch(() => {});
+}
+function cardApp() {
+  const bloq = 'Notification' in window && Notification.permission === 'denied';
+  const instalar = instalado() ? '<p class="me-hint">✅ Você está usando o app instalado.</p>'
+    : pedidoInstalar ? '<button class="btn gold" data-app="instalar">📲 Instalar o app</button>'
+    : ehIOS() ? `<ol class="app-passos"><li>Abra o site no <b>Safari</b></li><li>Toque em <b>Compartilhar</b> <span aria-hidden="true">⎙</span></li><li>Escolha <b>Adicionar à Tela de Início</b></li><li>Abra o MAJESTOSO pelo ícone e ative as notificações aqui</li></ol>`
+    : '<p class="me-hint">No Android/PC: menu do navegador (⋮) › <b>Instalar app</b> ou <b>Adicionar à tela inicial</b>.</p>';
+  const notif = !temPush() ? `<p class="me-hint">${ehIOS() ? 'No iPhone as notificações funcionam no iOS 16.4 ou mais novo, com o app instalado.' : 'Este navegador não aceita notificações.'}</p>`
+    : bloq ? '<p class="me-hint">🚫 Notificações bloqueadas. Libere nas configurações do navegador/celular (Notificações › MAJESTOSO) e volte aqui.</p>'
+    : pushOn ? '<p class="me-hint">🔔 Este aparelho recebe: avisos novos, guerra e eventos.</p><button class="btn sm" data-app="desligar">Desligar notificações</button>'
+    : '<button class="btn gold" data-app="ligar">🔔 Ativar notificações</button><p class="me-hint">Avisos, guerra e eventos chegam no celular igual mensagem, mesmo com o site fechado.</p>';
+  return `<h3 class="h-card">📲 App e notificações</h3><div class="me-col">${instalar}${notif}</div>`;
+}
+function faixaApp() {
+  let fechou = false; try { fechou = localStorage.getItem('majestoso:faixaApp') === '1'; } catch (e) {}
+  if (fechou || (instalado() && (pushOn || !temPush()))) return '';
+  const txt = instalado() ? 'Ative as notificações para receber avisos e a guerra na hora.' : 'Instale o MAJESTOSO no celular e receba avisos e guerra como notificação.';
+  return `<div class="app-faixa" id="appFaixa"><span>📲 ${txt}</span><a class="btn sm gold" href="#/conta">Configurar</a><button class="btn sm" data-app="fecharfaixa" aria-label="Fechar">✕</button></div>`;
+}
+function atualizarApp() {
+  const c = $('#appCard'); if (c) c.innerHTML = cardApp();
+  const f = $('#appFaixa'); if (f) f.outerHTML = faixaApp() || '<i hidden></i>';
+}
+
+/* ---------- LGPD: privacidade, termos, aceite, meus dados ---------- */
+const legal = (titulo, corpo) => `<article class="card legal"><h1 class="h-page">${titulo}</h1><p class="sub">Versão ${TERMOS_V} · atualizada em ${TERMOS_DATA}</p>${corpo}
+  <p class="legal-nav"><a href="#/privacidade">Política de privacidade</a> · <a href="#/termos">Termos de uso</a> · <a href="#/${sess() ? 'conta' : 'inicio'}">${sess() ? 'Minha conta' : 'Voltar ao login'}</a></p></article>`;
+pages.privacidade = () => legal('Política de privacidade', `
+  <p>Este site organiza a aliança MAJESTOSO do jogo Dino Storm. Aqui explicamos, conforme a Lei Geral de Proteção de Dados (LGPD, Lei 13.709/2018), quais dados usamos, por quê e quais são os seus direitos.</p>
+  <h2>1. Quem cuida dos seus dados</h2>
+  <p>O <b>controlador</b> é a administração da aliança MAJESTOSO, representada pelo admin master <b>Espindula</b>. Para qualquer pedido sobre seus dados, fale com ele pelo chat da aliança no jogo. Respondemos em até 15 dias.</p>
+  <h2>2. Quais dados usamos</h2>
+  <ul>
+    <li><b>Conta:</b> nome de usuário (seu nick), nível de acesso (membro, staff ou admin) e clã. A senha é guardada de forma criptografada pelo provedor de login: <b>ninguém da administração consegue vê-la</b>.</li>
+    <li><b>Personagem no jogo:</b> nick, clã, cargo, level, pontos de ataque, defesa e conflito, fama e cargo na prefeitura.</li>
+    <li><b>Histórico da aliança:</b> pedidos de troca de nick, envios de fama, avisos e eventos publicados (com o nome de quem publicou).</li>
+    <li><b>Notificações (só se você ativar):</b> o endereço técnico do seu aparelho para receber notificações e as chaves de criptografia dele.</li>
+    <li><b>Aceite:</b> a versão desta política que você aceitou e quando.</li>
+    <li><b>Registros técnicos:</b> os provedores (Supabase e GitHub) guardam registros de acesso, como endereço IP e data, para segurança.</li>
+  </ul>
+  <p><b>Não pedimos</b> e-mail, telefone, nome verdadeiro, CPF, endereço nem dados de pagamento. Não usamos cookies de propaganda nem rastreamento.</p>
+  <h2>3. Para que usamos e com qual base legal</h2>
+  <ul>
+    <li>Fazer login e mostrar o que cada nível pode ver: <b>execução dos termos de uso</b> (art. 7º, V).</li>
+    <li>Ranking, liderança, fama, calendário e avisos da aliança: <b>legítimo interesse</b> da aliança em se organizar (art. 7º, IX), limitado ao necessário.</li>
+    <li>Notificações no celular: <b>consentimento</b> (art. 7º, I). Você liga e desliga quando quiser em <b>Minha conta</b>.</li>
+  </ul>
+  <h2>4. Quem mais recebe os dados</h2>
+  <p>Não vendemos nem compartilhamos seus dados com ninguém para propaganda. Usamos serviços que tratam dados em nosso nome (operadores):</p>
+  <ul>
+    <li><b>Supabase</b>: banco de dados e login.</li>
+    <li><b>GitHub Pages</b>: hospedagem do site.</li>
+    <li><b>Google Fonts</b> e <b>jsDelivr</b>: fontes e bibliotecas do site (recebem seu IP ao carregar a página).</li>
+    <li><b>Serviços de notificação</b> do Google, Apple ou Mozilla (conforme o seu aparelho): entregam as notificações. O conteúdo vai criptografado.</li>
+  </ul>
+  <p>Esses serviços podem guardar dados fora do Brasil. Essa transferência internacional segue o art. 33 da LGPD, com as garantias contratuais desses provedores.</p>
+  <h2>5. Por quanto tempo</h2>
+  <p>Enquanto sua conta existir. Se você excluir a conta, apagamos na hora o login, o nível de acesso, o aceite e os aparelhos de notificação. Você escolhe se o seu personagem sai da lista da aliança. O nome em registros antigos (envios de fama, avisos que você publicou) pode continuar no histórico da aliança, por legítimo interesse. Cópias de segurança dos provedores podem levar alguns dias para sumir.</p>
+  <h2>6. Seus direitos (art. 18)</h2>
+  <p>Você pode: confirmar se tratamos seus dados, acessar, corrigir, pedir anonimização ou exclusão, receber uma cópia (portabilidade), saber com quem compartilhamos e retirar o consentimento. Pelo próprio site, em <b>Minha conta</b>:</p>
+  <ul><li><b>Baixar meus dados</b>: arquivo com tudo o que temos sobre você.</li><li><b>Excluir minha conta</b>.</li><li>Ligar ou desligar as notificações.</li><li>Pedir troca de nick e corrigir fama e gabinete.</li></ul>
+  <p>Se não resolvermos, você pode reclamar na <b>ANPD</b> (Autoridade Nacional de Proteção de Dados), em gov.br/anpd.</p>
+  <h2>7. Segurança</h2>
+  <p>Conexão criptografada (https), senhas criptografadas, acesso separado por nível e regras no banco de dados que impedem uma pessoa de ver o que não deve. Se acontecer um incidente que possa causar dano, avisaremos os afetados e a ANPD.</p>
+  <h2>8. Menores de idade</h2>
+  <p>Crianças (menores de 12 anos) não devem usar o site. Adolescentes devem usar com o conhecimento dos pais ou responsáveis.</p>
+  <h2>9. Armazenamento no aparelho</h2>
+  <p>Usamos o armazenamento do navegador só para o essencial: manter você logado, lembrar quais avisos já leu, guardar uma cópia das telas para abrir mais rápido e o app funcionar. Nada disso serve para rastrear você.</p>
+  <h2>10. Mudanças</h2>
+  <p>Se esta política mudar de forma importante, o site vai pedir que você leia e aceite de novo.</p>`);
+pages.termos = () => legal('Termos de uso', `
+  <h2>1. O que é</h2>
+  <p>Site <b>não oficial</b>, feito pela própria aliança MAJESTOSO para se organizar. Não tem ligação com os criadores do jogo Dino Storm.</p>
+  <h2>2. Sua conta</h2>
+  <ul>
+    <li>A conta é <b>pessoal e intransferível</b>. Não passe sua senha para ninguém, nem para outro membro.</li>
+    <li>A administração da aliança cria, muda o nível ou remove contas, por exemplo quando alguém sai da aliança.</li>
+    <li>Ninguém da administração vai pedir sua senha. Desconfie de quem pedir.</li>
+  </ul>
+  <h2>3. Uso correto</h2>
+  <ul>
+    <li>Coloque informações verdadeiras do seu personagem (fama, gabinete, nick).</li>
+    <li>Não use o site para ofender, discriminar, ameaçar, divulgar dados de outras pessoas ou fazer spam.</li>
+    <li>Não tente burlar o acesso, ver o que não é do seu nível ou derrubar o site.</li>
+  </ul>
+  <h2>4. Avisos e eventos</h2>
+  <p>Quem publica um aviso ou evento é responsável pelo que escreveu. A administração pode apagar conteúdo que quebre estes termos.</p>
+  <h2>5. Disponibilidade</h2>
+  <p>O site é gratuito e mantido por voluntários. Pode ficar fora do ar, mudar ou acabar sem aviso. As notificações dependem do celular e da internet e podem atrasar ou não chegar: não dependa só delas.</p>
+  <h2>6. Privacidade</h2>
+  <p>O uso dos seus dados está na <a href="#/privacidade">Política de privacidade</a>.</p>
+  <h2>7. Fim da conta</h2>
+  <p>Você pode excluir sua conta quando quiser em <b>Minha conta</b>. Quem quebrar estes termos pode ter a conta removida.</p>
+  <h2>8. Lei</h2>
+  <p>Valem as leis do Brasil.</p>`);
+pages.aceite = () => `<div class="login-wrap"><form class="login aceite" id="aceiteForm">
+  <img src="logo.svg" alt=""><h2>MAJESTOSO</h2><div class="lk">Privacidade</div>
+  <p class="aceite-txt">Para continuar, leia e aceite como usamos seus dados (LGPD). Resumo: guardamos só o seu nick e os dados do personagem na aliança, <b>sem e-mail, telefone ou CPF</b>. Você pode baixar ou apagar tudo em <b>Minha conta</b>.</p>
+  <p class="aceite-links"><a href="#/privacidade">Política de privacidade</a> · <a href="#/termos">Termos de uso</a></p>
+  <label class="aceite-ck"><input type="checkbox" name="ok" required> Li e aceito a Política de privacidade e os Termos de uso</label>
+  <button class="btn gold">Aceitar e continuar</button>
+  <button class="btn sm" type="button" data-app="sair">Sair</button>
+</form></div>`;
+function cardDados(a) {
+  const quando = a.aceiteEm ? new Date(a.aceiteEm).toLocaleString('pt-BR') : '';
+  return `<h3 class="h-card">🔒 Privacidade e meus dados</h3><div class="me-col">
+    <p class="me-hint">${quando ? `Você aceitou a política (versão ${a.aceite}) em ${quando}.` : 'Seus direitos pela LGPD.'} <a href="#/privacidade">Ler a política</a></p>
+    <button class="btn" data-lgpd="baixar">⬇️ Baixar meus dados</button>
+    ${a.master ? '<p class="me-hint">O admin master não pode excluir a própria conta (o site ficaria sem dono).</p>' : '<button class="btn red" data-lgpd="excluir">Excluir minha conta</button>'}
+  </div>`;
+}
+function baixarMeusDados() {
+  const a = minhaConta(), m = meuPersonagem(), c = m && clanById(m.clanId);
+  const meu = x => x.por && a && x.por.toLowerCase() === a.user.toLowerCase();
+  const dados = {
+    gerado_em: new Date().toISOString(), site: location.href.split('#')[0],
+    conta: { usuario: a.user, nivel: NIVEIS[nivel(a)] || papel(a), cla: clanById(a.clanId)?.nome || null, aceite_versao: a.aceite, aceite_em: a.aceiteEm },
+    personagem: m ? { nick: m.nome, cla: c?.nome || null, cargo: cargoById(m.cargoId)?.nome || null, level: m.level || null, ataque: m.ataque, defesa: m.defesa, conflito: m.conflito, fama: m.fama, gabinete: m.gabinete || null } : null,
+    pedidos_de_nick: m ? DB.pedidos.filter(p => p.membroId === m.id) : [],
+    envios_de_fama_recebidos: m ? DB.envios.filter(x => x.membroId === m.id) : [],
+    avisos_publicados: DB.avisos.filter(meu), eventos_publicados: DB.eventos.filter(meu),
+    notificacoes_neste_aparelho: pushOn,
+  };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(dados, null, 2)], { type: 'application/json' }));
+  const l = document.createElement('a'); l.href = url; l.download = `majestoso-meus-dados-${a.user}.json`;
+  document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+  toast('Arquivo baixado');
+}
+async function excluirMinhaConta() {
+  const a = minhaConta(), m = meuPersonagem(); if (!a || a.master) return;
+  if (!await confirmar(`Excluir a conta "${a.user}"? Você perde o acesso ao site. Não dá para desfazer.`, 'Excluir conta')) return;
+  if (m && await confirmar(`Também tirar o personagem "${m.nome}" da lista da aliança (ranking, fama e liderança)? Se cancelar, ele fica na lista e só a conta é apagada.`, 'Tirar personagem')) {
+    DB.membros = DB.membros.filter(x => x.id !== m.id);
+    DB.pedidos = DB.pedidos.filter(p => p.membroId !== m.id);
+    save(false); await fila;
+  }
+  try { await desativarPush(true); } catch (e) {}
+  const { error } = await sb.rpc('excluir_minha_conta');
+  if (error) return toast('Não deu para excluir: ' + error.message);
+  await logout(); toast('Conta excluída');
+}
+
 /* ---------- roteador ---------- */
 function route() { return (location.hash.replace(/^#\/?/, '') || 'inicio').split('?')[0]; }
 function render(keepFocus) {
   const s = sess();
-  const r = route().startsWith('convite/') ? 'convite' : !s ? 'login' : (pages[route()] && route() !== 'login' ? route() : 'inicio');
+  const publica = ['privacidade', 'termos'].includes(route()); // dá para ler sem login
+  const r = route().startsWith('convite/') ? 'convite' : publica ? route() : !s ? 'login'
+    : (minhaConta()?.aceite ?? TERMOS_V) < TERMOS_V ? 'aceite'
+    : (pages[route()] && !['login', 'aceite'].includes(route()) ? route() : 'inicio');
   const active = keepFocus && document.activeElement?.id;
   const pos = active && document.activeElement.selectionStart;
   $('#view').classList.toggle('wide', r === 'admin');
-  $('#view').innerHTML = pages[r]();
+  $('#view').innerHTML = (r === 'inicio' ? faixaApp() : '') + pages[r]();
   // navegação
   const nav = $('#nav');
-  nav.hidden = !s; $('#menuBtn').hidden = !s;
+  const menu = s && r !== 'aceite';
+  nav.hidden = !menu; $('#menuBtn').hidden = !menu;
   $('#navAdmin').hidden = !isAdmin();
   $('#navFama').hidden = !isAdmin(); // fama: só a liderança (admins)
   nav.querySelectorAll('a').forEach(a => a.classList.toggle('on', a.dataset.r === r));
@@ -924,6 +1132,16 @@ document.addEventListener('click', async e => {
   const t = e.target.closest('button');
   if (!t || t.id === 'navOut') return;
   const d = t.dataset;
+  if (d.app) {
+    if (d.app === 'ligar') ativarPush();
+    else if (d.app === 'desligar') desativarPush();
+    else if (d.app === 'sair') logout();
+    else if (d.app === 'fecharfaixa') { try { localStorage.setItem('majestoso:faixaApp', '1'); } catch (x) {} $('#appFaixa')?.remove(); }
+    else if (d.app === 'instalar' && pedidoInstalar) { pedidoInstalar.prompt(); const r = await pedidoInstalar.userChoice.catch(() => null); if (r?.outcome === 'accepted') pedidoInstalar = null; atualizarApp(); }
+    return;
+  }
+  if (d.lgpd === 'baixar') return baixarMeusDados();
+  if (d.lgpd === 'excluir') return excluirMinhaConta();
   if (d.selclan) {
     if (!podeVer(d.selclan)) return toast('🔒 Você só pode ver o ranking do seu clã');
     ui.sel = d.selclan; ui.geral = false; render();
@@ -1089,6 +1307,14 @@ document.addEventListener('change', e => {
 document.addEventListener('submit', async e => {
   e.preventDefault();
   const f = e.target, fd = Object.fromEntries(new FormData(f));
+  if (f.id === 'aceiteForm') {
+    if (!fd.ok) return;
+    const { error } = await sb.rpc('aceitar_termos', { v: TERMOS_V });
+    if (error) return toast('Não deu para registrar: ' + error.message);
+    const a = minhaConta(); if (a) { a.aceite = TERMOS_V; a.aceiteEm = new Date().toISOString(); }
+    location.hash = '#/inicio'; render(); toast('Obrigado! Bem-vindo ao MAJESTOSO');
+    return;
+  }
   if (f.id === 'conviteForm') {
     const err = $('#cvErr'), c = ui.convite;
     if (!c?.user) return;
@@ -1177,12 +1403,17 @@ document.addEventListener('submit', async e => {
     const a = { id: uid(), tipo: TIPOS[fd.tipo] ? fd.tipo : 'evento', titulo: fd.titulo.trim(), texto: (fd.texto || '').trim(),
       quando: Number.isFinite(q) ? q : null, clanId: fd.clanId || '*', criado: Date.now(), por: sess().user };
     (DB.avisos = DB.avisos || []).push(a); marcarLidos([a.id]); save('Aviso publicado'); render();
+    notificar({ titulo: `${(TIPOS[a.tipo] || TIPOS.evento).ic} ${a.titulo}`, texto: a.texto || (a.quando ? '🕒 ' + quando(a.quando) : 'Novo aviso da aliança'),
+      clanId: a.clanId, url: '#/avisos', tag: a.id });
   } else if (f.id === 'addEvento') {
     const hora = /^\d\d:\d\d$/.test(fd.hora || '') ? fd.hora : '';
     const ini = new Date(`${fd.data}T${hora || '00:00'}`).getTime();
     if (!Number.isFinite(ini)) return toast('Data inválida');
     DB.eventos.push({ id: uid(), titulo: fd.titulo.trim(), texto: (fd.texto || '').trim(), inicio: ini, diaInteiro: !hora, clanId: fd.clanId || '*', criado: Date.now(), por: sess().user });
     ui.calDia = fd.data; save('Evento adicionado'); render();
+    const dia = new Date(ini).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' });
+    notificar({ titulo: '📅 Novo evento: ' + fd.titulo.trim(), texto: `${dia}${hora ? ' às ' + hora : ''}${fd.texto ? ' · ' + fd.texto.trim() : ''}`,
+      clanId: fd.clanId || '*', url: '#/calendario', tag: 'ev-' + fd.data });
   } else if (f.id === 'guerraForm') {
     const contra = (fd.contra || '').trim();
     DB.guerra = { ativa: true, contra, desde: Date.now(), por: sess().user };
@@ -1190,6 +1421,8 @@ document.addEventListener('submit', async e => {
     DB.avisos.push({ id: uid(), tipo: 'guerra', titulo: contra ? `⚔️ GUERRA contra ${contra}!` : '⚔️ ESTAMOS EM GUERRA!', texto: 'Modo guerra ativado. Todos online e atentos aos avisos.',
       quando: Date.now(), clanId: '*', criado: Date.now(), por: sess().user });
     save('⚔️ Modo guerra ativado'); render();
+    notificar({ titulo: contra ? `⚔️ GUERRA contra ${contra}!` : '⚔️ ESTAMOS EM GUERRA!', texto: 'Modo guerra ativado. Todos online e atentos aos avisos.',
+      clanId: '*', url: '#/avisos', tag: 'guerra', guerra: true });
   } else if (f.id === 'addConta' && isMaster()) {
     const user = fd.user.trim();
     if (DB.admins.some(a => a.user.toLowerCase() === user.toLowerCase())) return toast('Esse usuário já existe');
