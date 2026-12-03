@@ -112,11 +112,15 @@ function mostrarSenha(user, pw) {
   document.addEventListener('keydown', tecla, true);
   document.body.appendChild(bg); bg.querySelector('[data-pw="copiar"]').focus();
 }
+const EU = 'majestoso:eu'; // a própria conta guardada no aparelho: sem internet a pessoa continua logada
 async function baixarContas() {
   const { data, error } = await sb.from('contas').select('*');
   if (error) throw error;
   DB.admins = data.map(contaDe);
+  const eu = UID && DB.admins.find(x => x.id === UID);
+  try { if (eu) localStorage.setItem(EU, JSON.stringify(eu)); } catch (e) {}
 }
+function euGuardado() { try { const a = JSON.parse(localStorage.getItem(EU) || 'null'); return a && a.id === UID ? a : null; } catch (e) { return null; } }
 async function baixarEstado() {
   const { data, error } = await sb.from('estado').select('dados,versao').eq('id', 1).single();
   if (error) throw error;
@@ -150,6 +154,7 @@ async function entrarNaNuvem() {
   if (!aplicarRemoto(r)) { VERSAO = r.versao; if (isAdmin()) subir(); } // banco vazio: um admin sobe os dados deste navegador
   ouvir();
   checarPush();
+  conectado = true;
 }
 let canal = null, atrasado = false;
 function renderRemoto() {
@@ -193,7 +198,8 @@ const nivel = a => a.master && papel(a) === 'admin' ? 'master' : papel(a);
 async function logout() {
   try { await desativarPush(true); } catch (e) {} // este aparelho para de receber avisos de quem saiu
   try { await sb?.auth.signOut(); } catch (e) {}
-  UID = null; DB.admins = [];
+  try { localStorage.removeItem(EU); } catch (e) {}
+  UID = null; conectado = false; DB.admins = [];
   if (canal) { try { sb.removeChannel(canal); } catch (e) {} canal = null; }
   location.hash = '#/inicio'; render();
 }
@@ -966,7 +972,9 @@ async function desativarPush(quieto) {
 // manda a notificação para os celulares (Edge Function "notificar"); não trava o site se falhar
 function notificar(body) {
   if (!sb || !UID) return;
-  sb.functions.invoke('notificar', { body }).then(r => { if (r?.error) console.warn('notificar:', r.error); }).catch(() => {});
+  // não avisa o próprio aparelho que enviou, mas avisa os outros aparelhos da mesma pessoa
+  (async () => { try { const reg = temPush() && await regSW(); const s = reg && await reg.pushManager.getSubscription(); if (s) body = { ...body, ignorar: s.endpoint }; } catch (e) {} })()
+    .then(() => sb.functions.invoke('notificar', { body })).then(r => { if (r?.error) console.warn('notificar:', r.error); else console.info('notificar:', r?.data); }).catch(() => {});
 }
 function cardApp() {
   const bloq = 'Notification' in window && Notification.permission === 'denied';
@@ -1477,14 +1485,34 @@ document.addEventListener('submit', async e => {
   }
 });
 
+// sem internet (ou o banco demorou): continua logado com o que está no aparelho e tenta de novo sozinho
+let tReconectar = null, espera = 3000, conectado = false;
+async function reconectar() {
+  clearTimeout(tReconectar);
+  if (!sb || !UID || conectado) return;
+  try { await entrarNaNuvem(); conectado = true; espera = 3000; render(true); }
+  catch (e) { tReconectar = setTimeout(reconectar, espera); espera = Math.min(espera * 2, 60000); }
+}
+addEventListener('online', reconectar);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) reconectar(); });
 async function iniciar() {
   if (sb) {
-    try {
-      const { data: { session } } = await sb.auth.getSession();
-      if (session) { UID = session.user.id; await entrarNaNuvem(); }
-      if (!sess()) { UID = null; const { data } = await sb.rpc('tem_admin'); PRIMEIRO = data === false; }
-    } catch (e) { toast('Sem conexão com o banco de dados'); }
-    sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_OUT' && UID) { UID = null; DB.admins = []; render(); } });
+    let session = null;
+    try { session = (await sb.auth.getSession()).data.session; } catch (e) {}
+    // o token venceu e a renovação falhou por falta de internet: a sessão continua guardada, então segue logado
+    if (!session) { try { const t = JSON.parse(localStorage.getItem(`sb-${new URL(CFG.url).hostname.split('.')[0]}-auth-token`) || 'null'); if (t?.user?.id) session = { user: t.user }; } catch (e) {} }
+    if (session) {
+      UID = session.user.id;
+      try { await entrarNaNuvem(); conectado = true; }
+      catch (e) {
+        const eu = euGuardado();
+        if (eu) { DB.admins = [eu]; toast('Sem conexão: tentando de novo…', 4000); }
+        tReconectar = setTimeout(reconectar, espera);
+      }
+    }
+    if (!sess() && conectado) UID = null; // a conta foi apagada ou ficou sem clã
+    if (!UID) { try { const { data } = await sb.rpc('tem_admin'); PRIMEIRO = data === false; } catch (e) { toast('Sem conexão com o banco de dados'); } }
+    sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_OUT' && UID) { UID = null; conectado = false; DB.admins = []; try { localStorage.removeItem(EU); } catch (e) {} render(); } });
   }
   PRONTO = true; render();
 }
