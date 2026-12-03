@@ -410,3 +410,12 @@ body.guerra .bell{border-color:#ff4d3a;box-shadow:0 0 18px rgba(255,77,58,.5)}
 .link-show{width:100%;font-size:13px;margin:6px 0 10px}
 .th-site{color:var(--gold,#e8b64c)}
 #tblContas select[data-papel]{border-color:rgba(232,182,76,.6)}
+/* área do admin mais larga; contas em uma linha só */
+main.wide{max-width:min(1800px,100%)}
+#tblContas{font-size:14px}
+#tblContas th,#tblContas td{white-space:nowrap;vertical-align:middle;padding:8px 10px}
+#tblContas .sel{width:auto;min-width:0;max-width:190px}
+#tblContas .pw-form{flex-wrap:nowrap}
+#tblContas .pw-form .inp{width:130px;padding:6px 8px}
+#tblContas .row-acts{flex-wrap:nowrap}
+#tblContas td:first-child b{display:inline-block;max-width:200px;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}

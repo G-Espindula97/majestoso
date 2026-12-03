@@ -665,7 +665,7 @@ const admin = {
       <td>${papel(a) === 'admin' ? '<span class="muted">todos</span>' : clanPill(clanById(a.clanId))}</td>
       <td><select class="sel" data-ligar="${a.id}" aria-label="Personagem de ${esc(a.user)}">${membroOpts(a.membroId)}</select></td>
       <td>${(m => m ? `<select class="sel" data-cargo="${m.id}" aria-label="Cargo de ${esc(m.nome)} no jogo">${cargoOpts(m.cargoId)}</select>` : '<span class="muted">ligue um personagem</span>')(DB.membros.find(m => m.id === a.membroId))}</td>
-      <td><form class="pw-form" data-novasenha="${a.id}">${a.id !== UID ? `<button class="btn sm gold" type="button" data-gerar="${a.id}">🎲 Gerar senha</button>` : ''}<input class="inp" name="pw" type="password" minlength="6" required placeholder="ou digite uma" autocomplete="new-password" style="width:120px"><button class="btn sm">Trocar</button></form></td>
+      <td><form class="pw-form" data-novasenha="${a.id}">${a.id !== UID ? `<button class="btn sm gold" type="button" data-gerar="${a.id}">🎲 Gerar senha</button>` : ''}<input class="inp" name="pw" type="password" minlength="6" required placeholder="ou digite uma" autocomplete="new-password"><button class="btn sm">Trocar</button></form></td>
       <td style="text-align:right">${a.user !== me ? `<span class="row-acts"><button class="btn sm gold" data-link="${a.id}" title="Link para ${esc(a.user)} criar a senha e entrar">🔗 Criar link</button><button class="btn sm red" data-deladmin="${a.id}">Remover</button></span>` : ''}</td></tr>`).join('')}
     </tbody></table></div>`;
   },
@@ -911,6 +911,7 @@ function render(keepFocus) {
   const r = route().startsWith('convite/') ? 'convite' : !s ? 'login' : (pages[route()] && route() !== 'login' ? route() : 'inicio');
   const active = keepFocus && document.activeElement?.id;
   const pos = active && document.activeElement.selectionStart;
+  $('#view').classList.toggle('wide', r === 'admin');
   $('#view').innerHTML = pages[r]();
   // navegação
   const nav = $('#nav');
