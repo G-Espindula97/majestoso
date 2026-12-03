@@ -199,7 +199,7 @@ async function logout() {
   try { await desativarPush(true); } catch (e) {} // este aparelho para de receber avisos de quem saiu
   try { await sb?.auth.signOut(); } catch (e) {}
   try { localStorage.removeItem(EU); } catch (e) {}
-  UID = null; conectado = false; DB.admins = [];
+  UID = null; conectado = false; DB.admins = []; prefs = null;
   if (canal) { try { sb.removeChannel(canal); } catch (e) {} canal = null; }
   location.hash = '#/inicio'; render();
 }
@@ -779,7 +779,8 @@ pages.avisos = () => {
       <label class="full">Mensagem<textarea class="inp" name="texto" rows="3" maxlength="600" placeholder="Detalhes, estratégia, onde se reunir…"></textarea></label>
       <button class="btn gold">📣 Publicar aviso</button>
     </form>` : ''}
-    <div class="bar"><div class="tabs">${filtros.map(([k, n, ic]) => `<button data-avtipo="${k}" class="${ui.avTipo === k ? 'on' : ''}">${ic} ${n} <small>${cont(k)}</small></button>`).join('')}</div></div>
+    <div class="bar"><div class="tabs">${filtros.map(([k, n, ic]) => `<button data-avtipo="${k}" class="${ui.avTipo === k ? 'on' : ''}">${ic} ${n} <small>${cont(k)}</small></button>`).join('')}</div>
+      ${isAdmin() && lista.length > 1 ? `<button class="btn sm red" style="margin-left:auto" data-limpaavisos="${ui.avTipo}">🗑️ Apagar ${ui.avTipo === '*' ? 'todos' : 'todos de ' + TIPOS[ui.avTipo].nome} (${lista.length})</button>` : ''}</div>
     <div class="avisos">${lista.map(a => avisoCard(a, !l.has(a.id))).join('') || '<div class="note">Nenhum aviso por aqui ainda.</div>'}</div>`;
 };
 
@@ -907,6 +908,12 @@ const temPush = () => 'serviceWorker' in navigator && 'PushManager' in window &&
 const instalado = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const ehIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 let swReg = null, pedidoInstalar = null, pushOn = false;
+// o que a conta quer receber (guerra sempre chega; eventos e cybers cada um escolhe). null = ainda não carregou
+let prefs = null;
+async function carregarPrefs() {
+  if (!sb || !UID) return;
+  try { const { data, error } = await sb.rpc('minhas_prefs'); if (!error && data?.[0]) prefs = data[0]; } catch (e) {}
+}
 if ('serviceWorker' in navigator && /^https:|^http:\/\/localhost|^http:\/\/127\./.test(location.href))
   navigator.serviceWorker.register('sw.js').then(r => { swReg = r; checarPush(); }).catch(() => {});
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); pedidoInstalar = e; atualizarApp(); });
@@ -924,6 +931,7 @@ async function gravarPush(s) {
 }
 // confere se este aparelho já recebe e regrava no banco (o endereço do aparelho pode mudar)
 async function checarPush() {
+  await carregarPrefs();
   if (!temPush() || !UID || !sb) return atualizarApp();
   try {
     const reg = await regSW(); if (!reg) return;
@@ -984,9 +992,17 @@ function cardApp() {
     : '<p class="me-hint">No Android/PC: menu do navegador (⋮) › <b>Instalar app</b> ou <b>Adicionar à tela inicial</b>.</p>';
   const notif = !temPush() ? `<p class="me-hint">${ehIOS() ? 'No iPhone as notificações funcionam no iOS 16.4 ou mais novo, com o app instalado.' : 'Este navegador não aceita notificações.'}</p>`
     : bloq ? '<p class="me-hint">🚫 Notificações bloqueadas. Libere nas configurações do navegador/celular (Notificações › MAJESTOSO) e volte aqui.</p>'
-    : pushOn ? '<p class="me-hint">🔔 Este aparelho recebe: avisos novos, guerra e eventos.</p><button class="btn sm" data-app="desligar">Desligar notificações</button>'
+    : pushOn ? '<p class="me-hint">🔔 Notificações ativadas neste aparelho.</p><button class="btn sm" data-app="desligar">Desligar notificações</button>'
     : '<button class="btn gold" data-app="ligar">🔔 Ativar notificações</button><p class="me-hint">Avisos, guerra e eventos chegam no celular igual mensagem, mesmo com o site fechado.</p>';
-  return `<h3 class="h-card">📲 App e notificações</h3><div class="me-col">${instalar}${notif}</div>`;
+  return `<h3 class="h-card">📲 App e notificações</h3><div class="me-col">${instalar}${notif}${temPush() ? cardPrefs() : ''}</div>`;
+}
+// o que cada membro quer receber; vale para todos os aparelhos da conta
+function cardPrefs() {
+  const p = prefs || { evento: true, cyber: true };
+  return `<div class="me-prefs"><p class="me-hint"><b>O que você quer receber</b> (vale para todos os seus aparelhos)</p>
+    <label class="me-pref"><input type="checkbox" checked disabled> ⚔️ Guerra <small>sempre chega</small></label>
+    <label class="me-pref"><input type="checkbox" data-pref="evento" ${p.evento ? 'checked' : ''}> 🎉 Eventos <small>avisos de evento e calendário</small></label>
+    <label class="me-pref"><input type="checkbox" data-pref="cyber" ${p.cyber ? 'checked' : ''}> 🤖 Cybers</label></div>`;
 }
 function faixaApp() {
   let fechou = false; try { fechou = localStorage.getItem('majestoso:faixaApp') === '1'; } catch (e) {}
@@ -1108,6 +1124,7 @@ function baixarMeusDados() {
     envios_de_fama_recebidos: m ? DB.envios.filter(x => x.membroId === m.id) : [],
     avisos_publicados: DB.avisos.filter(meu), eventos_publicados: DB.eventos.filter(meu),
     notificacoes_neste_aparelho: pushOn,
+    notificacoes_que_recebe: { guerra: true, eventos: prefs ? prefs.evento : true, cybers: prefs ? prefs.cyber : true },
   };
   const url = URL.createObjectURL(new Blob([JSON.stringify(dados, null, 2)], { type: 'application/json' }));
   const l = document.createElement('a'); l.href = url; l.download = `majestoso-meus-dados-${a.user}.json`;
@@ -1226,6 +1243,14 @@ document.addEventListener('click', async e => {
     if (!await confirmar('Remover este aviso?')) return;
     DB.avisos = DB.avisos.filter(a => a.id !== d.delaviso); save('Aviso removido'); render();
   }
+  else if (d.limpaavisos && isAdmin()) {
+    // apaga só o que aparece na aba aberta (Todos, Guerra, Eventos ou Cybers)
+    const t = d.limpaavisos, ids = new Set(meusAvisos().filter(a => t === '*' || a.tipo === t).map(a => a.id));
+    if (!ids.size) return;
+    const nome = t === '*' ? 'TODOS os avisos' : `todos os avisos de ${TIPOS[t].nome}`;
+    if (!await confirmar(`Apagar ${nome} (${ids.size})? Não dá para desfazer.`, '🗑️ Apagar todos')) return;
+    DB.avisos = DB.avisos.filter(a => !ids.has(a.id)); save(`${ids.size} avisos removidos`); render();
+  }
   else if (d.deladmin && isMaster()) {
     const a = DB.admins.find(x => x.id === d.deladmin); if (!a) return;
     if (!await confirmar(`Remover a conta "${a.user}"?`)) return;
@@ -1289,6 +1314,15 @@ document.addEventListener('input', e => {
 
 document.addEventListener('change', e => {
   const t = e.target;
+  if (t.dataset.pref) {
+    const novo = { ...(prefs || { evento: true, cyber: true }), [t.dataset.pref]: t.checked };
+    t.disabled = true;
+    sb.rpc('salvar_prefs', { evento: novo.evento, cyber: novo.cyber }).then(({ error }) => {
+      if (error) throw error;
+      prefs = novo; toast(t.checked ? 'Você vai receber essas notificações' : 'Pronto, essas notificações não chegam mais para você');
+    }).catch(() => { t.checked = !t.checked; toast('Não deu para salvar. Tente de novo.'); }).finally(() => { t.disabled = false; });
+    return;
+  }
   if (t.id === 'ctxSel') { ui.ctx = t.value; ui.sel = t.value; ui.geral = false; render(); return; }
   if (t.id === 'admClan') { ui.admClan = t.value; render(); return; }
   if (t.id === 'filtroConta') { ui.contaFiltro = t.value; filtrarContas(); return; }
@@ -1443,7 +1477,7 @@ document.addEventListener('submit', async e => {
       quando: Number.isFinite(q) ? q : null, clanId: fd.clanId || '*', criado: Date.now(), por: sess().user };
     (DB.avisos = DB.avisos || []).push(a); marcarLidos([a.id]); save('Aviso publicado'); render();
     notificar({ titulo: `${(TIPOS[a.tipo] || TIPOS.evento).ic} ${a.titulo}`, texto: a.texto || (a.quando ? '🕒 ' + quando(a.quando) : 'Novo aviso da aliança'),
-      clanId: a.clanId, url: '#/avisos', tag: a.id });
+      clanId: a.clanId, url: '#/avisos', tag: a.id, tipo: a.tipo });
   } else if (f.id === 'addEvento') {
     const hora = /^\d\d:\d\d$/.test(fd.hora || '') ? fd.hora : '';
     const ini = new Date(`${fd.data}T${hora || '00:00'}`).getTime();
@@ -1452,7 +1486,7 @@ document.addEventListener('submit', async e => {
     ui.calDia = fd.data; save('Evento adicionado'); render();
     const dia = new Date(ini).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' });
     notificar({ titulo: '📅 Novo evento: ' + fd.titulo.trim(), texto: `${dia}${hora ? ' às ' + hora : ''}${fd.texto ? ' · ' + fd.texto.trim() : ''}`,
-      clanId: fd.clanId || '*', url: '#/calendario', tag: 'ev-' + fd.data });
+      clanId: fd.clanId || '*', url: '#/calendario', tag: 'ev-' + fd.data, tipo: 'evento' });
   } else if (f.id === 'guerraForm') {
     const contra = (fd.contra || '').trim();
     DB.guerra = { ativa: true, contra, desde: Date.now(), por: sess().user };
@@ -1461,7 +1495,7 @@ document.addEventListener('submit', async e => {
       quando: Date.now(), clanId: '*', criado: Date.now(), por: sess().user });
     save('⚔️ Modo guerra ativado'); render();
     notificar({ titulo: contra ? `⚔️ GUERRA contra ${contra}!` : '⚔️ ESTAMOS EM GUERRA!', texto: 'Modo guerra ativado. Todos online e atentos aos avisos.',
-      clanId: '*', url: '#/avisos', tag: 'guerra', guerra: true });
+      clanId: '*', url: '#/avisos', tag: 'guerra', guerra: true, tipo: 'guerra' });
   } else if (f.id === 'addConta' && isMaster()) {
     const user = fd.user.trim();
     if (DB.admins.some(a => a.user.toLowerCase() === user.toLowerCase())) return toast('Esse usuário já existe');
