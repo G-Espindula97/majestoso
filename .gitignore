@@ -1,0 +1,6 @@
+# fica só no computador
+.claude/
+*.xlsx
+*.tsv
+*.bak
+serve.js

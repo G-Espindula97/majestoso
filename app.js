@@ -1,0 +1,1086 @@
+/* MAJESTOSO · Dino Storm — central da aliança
+   Acesso: uma tela de login só. Conta de membro vê só o próprio clã;
+   conta de admin vê e edita tudo. Contas são criadas pelos admins.
+   Dados e contas no Supabase (config.js); o navegador guarda só uma cópia. */
+(() => {
+'use strict';
+
+const KEY = 'majestoso:data:v1';
+const SESS = 'majestoso:sess:v2';
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = n => (Math.round(Number(n) || 0)).toLocaleString('pt-BR');
+const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-3);
+const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const num = v => Math.max(0, Math.round(Number(String(v).replace(/\./g, '').replace(',', '.')) || 0));
+
+/* ---------- dados iniciais (da planilha) ---------- */
+function seed() {
+  const cores = ['#d4a640', '#e0262f', '#3fa7ff'];
+  const tags = ['I', 'II', 'III'];
+  const cargos = [
+    { id: 'lider', nome: 'Líder', icone: '👑', fama: 0, lideranca: true, ordem: 1 },
+    { id: 'vice', nome: 'Vice-Líder', icone: '⚔️', fama: 0, lideranca: true, ordem: 2 },
+    { id: 'cons', nome: 'Conselheiro', icone: '📜', fama: 0, lideranca: true, ordem: 3 },
+    { id: 'ofic', nome: 'Oficial', icone: '🛡️', fama: 0, lideranca: true, ordem: 4 },
+    { id: 'recr', nome: 'Recruta', icone: '🥚', fama: 0, lideranca: false, ordem: 10 },
+    { id: 'memb', nome: 'Membro', icone: '🦖', fama: 10000, lideranca: false, ordem: 11 },
+    { id: 'vete', nome: 'Veterano', icone: '🦴', fama: 30000, lideranca: false, ordem: 12 },
+    { id: 'elit', nome: 'Elite', icone: '🔥', fama: 75000, lideranca: false, ordem: 13 },
+  ];
+  const clans = [], membros = [];
+  (window.ROSTER || []).forEach((c, i) => {
+    const id = 'c' + (i + 1);
+    clans.push({ id, nome: c.nome, tag: tags[i] || String(i + 1), cor: cores[i] || '#d4a640', fama: 0, ajuda: 50 });
+    c.membros.forEach(m => membros.push({
+      id: uid(), nome: m.nome, clanId: id, level: m.level,
+      cargoId: norm(m.nome) === norm(c.lider) ? 'lider' : 'memb',
+      gabinete: (window.GABINETES || {})[norm(m.nome)] || '',
+      ataque: 0, defesa: 0, conflito: 0, fama: 0,
+    }));
+  });
+  return { v: 2, clans, cargos, membros, envios: [], admins: [], atualizado: Date.now() };
+}
+
+let DB;
+function load() {
+  try { const raw = localStorage.getItem(KEY); if (raw) return JSON.parse(raw); } catch (e) {}
+  return seed();
+}
+function guardarLocal() { try { localStorage.setItem(KEY, JSON.stringify(semContas())); } catch (e) {} }
+function save(msg) {
+  DB.atualizado = Date.now();
+  guardarLocal(); subir();
+  if (msg !== false) toast(msg || 'Salvo');
+}
+DB = load();
+DB.admins = []; // contas vêm do banco (tabela contas), nunca do navegador
+/* ---------- gabinete da prefeitura (Town Hall) ---------- */
+// rua → distrito → cidade; 4 níveis em cada faixa
+const GAB = [
+  ['Ranger', 'rua'], ['Chief Ranger', 'rua'], ['Orador', 'rua'], ['Diretor', 'rua'],
+  ['Membro do conselho', 'distrito'], ['Policial', 'distrito'], ['Conselheiro', 'distrito'], ['Governador', 'distrito'],
+  ['Assistente de delegado', 'cidade'], ['Delegado', 'cidade'], ['Marechal', 'cidade'], ['Xerife', 'cidade'],
+].map(([nome, faixa], i) => ({ nome, faixa, nivel: i % 4 + 1, ordem: i + 1 }));
+const FAIXA = { rua: { nome: 'Rua', cor: '#c98a4b' }, distrito: { nome: 'Distrito', cor: '#c9d3e0' }, cidade: { nome: 'Cidade', cor: '#f2c14e' } };
+const gabOf = nome => GAB.find(g => g.nome === nome);
+const gabIcon = g => {
+  const c = FAIXA[g.faixa].cor;
+  const marca = g.faixa === 'rua'
+    ? '<path d="M6 8.5 L10 11.5 L14 8.5 M6 11.5 L10 14.5 L14 11.5" fill="none" stroke="#1a120c" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'
+    : '<path d="M10 6.2 L11.2 9.4 L14.6 9.5 L11.9 11.6 L12.9 14.9 L10 13 L7.1 14.9 L8.1 11.6 L5.4 9.5 L8.8 9.4 Z" fill="#1a120c"/>';
+  const pips = Array.from({ length: g.nivel }, (_, i) => `<circle cx="${10 + (i - (g.nivel - 1) / 2) * 3.6}" cy="21.5" r="1.3" fill="${c}"/>`).join('');
+  return `<svg class="gab-ico" viewBox="0 0 20 24" width="18" height="22" aria-hidden="true"><path d="M5 0 H8 L10 3 L12 0 H15 L13 4 H7 Z" fill="${c}" opacity=".7"/><circle cx="10" cy="11" r="6.6" fill="${c}"/><circle cx="10" cy="11" r="6.6" fill="none" stroke="#000" stroke-opacity=".35"/>${marca}${pips}</svg>`;
+};
+const gabPill = nome => { const g = gabOf(nome); return g ? `<span class="gab gab-${g.faixa}" title="Gabinete: ${esc(g.nome)} · ${FAIXA[g.faixa].nome} nível ${g.nivel}">${gabIcon(g)}${esc(g.nome)}</span>` : '<span class="muted">—</span>'; };
+const gabOpts = sel => `<option value="">— sem gabinete —</option>` + ['rua', 'distrito', 'cidade'].map(f => `<optgroup label="${FAIXA[f].nome}">${GAB.filter(g => g.faixa === f).map(g => `<option ${g.nome === sel ? 'selected' : ''}>${esc(g.nome)}</option>`).join('')}</optgroup>`).join('');
+
+// aplica os gabinetes coletados no jogo a quem ainda não tem (não sobrescreve edição manual)
+(function migrarGabinetes() {
+  const G = window.GABINETES || {};
+  let mud = false;
+  const fix = { x5rmadara: 'xSr.Madara' };
+  DB.membros.forEach(m => {
+    if (fix[norm(m.nome)]) { m.nome = fix[norm(m.nome)]; mud = true; }
+    if (!m.gabinete && G[norm(m.nome)]) { m.gabinete = G[norm(m.nome)]; mud = true; }
+  });
+  // BalaXonG saiu do clã I; Specter Ghost entrou (conferido no jogo: 62/80)
+  const c1 = DB.clans[0]?.id;
+  const bala = DB.membros.find(m => norm(m.nome) === 'balaxong' && m.clanId === c1);
+  if (bala && !bala.ataque && !bala.defesa && !bala.conflito && !bala.fama) { DB.membros.splice(DB.membros.indexOf(bala), 1); mud = true; }
+  if (c1 && !DB.membros.some(m => norm(m.nome) === 'specterghost')) {
+    DB.membros.push({ id: uid(), nome: 'Specter Ghost', clanId: c1, level: 55, cargoId: 'memb', gabinete: G.specterghost || '', ataque: 0, defesa: 0, conflito: 0, fama: 0 }); mud = true;
+  }
+  if (mud) try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) {}
+})();
+
+/* ---------- nuvem (Supabase): dados e contas compartilhados ---------- */
+const CFG = window.MAJ_NUVEM || {};
+const sb = window.supabase && CFG.url && CFG.chave ? window.supabase.createClient(CFG.url, CFG.chave) : null;
+// cliente avulso (não mexe no login de quem está usando): criar conta de outra pessoa, conferir senha
+const sbAvulso = () => window.supabase.createClient(CFG.url, CFG.chave, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'majestoso-avulso' } });
+let UID = null, VERSAO = 0, PRONTO = false, PRIMEIRO = false;
+async function emailDe(u) {
+  const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(u.trim().toLowerCase()));
+  return 'u' + [...new Uint8Array(b)].slice(0, 16).map(x => x.toString(16).padStart(2, '0')).join('') + '@majestoso.app';
+}
+const contaDe = r => ({ id: r.id, user: r.usuario, papel: r.papel, clanId: r.clan_id || undefined, membroId: r.membro_id || undefined });
+async function baixarContas() {
+  const { data, error } = await sb.from('contas').select('*');
+  if (error) throw error;
+  DB.admins = data.map(contaDe);
+}
+async function baixarEstado() {
+  const { data, error } = await sb.from('estado').select('dados,versao').eq('id', 1).single();
+  if (error) throw error;
+  return data;
+}
+function normalizar() { for (const k of ['avisos', 'pedidos', 'eventos', 'envios']) if (!Array.isArray(DB[k])) DB[k] = []; }
+function aplicarRemoto(r) {
+  if (!r?.dados?.clans) return false;
+  const contas = DB.admins;
+  DB = r.dados; DB.admins = contas; VERSAO = r.versao; normalizar(); guardarLocal();
+  return true;
+}
+function semContas() { const { admins, ...resto } = DB; return resto; }
+let fila = Promise.resolve();
+function subir() {
+  if (!sb || !UID) return;
+  fila = fila.then(async () => {
+    const { data, error } = await sb.rpc('salvar_estado', { d: semContas(), v: VERSAO });
+    if (error) { toast('⚠️ Sem conexão: a última mudança não foi salva no banco'); return; }
+    if (data == null) {
+      aplicarRemoto(await baixarEstado()); render();
+      toast('Outra pessoa salvou ao mesmo tempo. Atualizei a tela: refaça a última ação.'); return;
+    }
+    VERSAO = data;
+  }).catch(() => toast('⚠️ Sem conexão com o banco'));
+}
+// depois do login: contas + dados + tempo real
+async function entrarNaNuvem() {
+  await baixarContas();
+  const r = await baixarEstado();
+  if (!aplicarRemoto(r)) { VERSAO = r.versao; if (isAdmin()) subir(); } // banco vazio: um admin sobe os dados deste navegador
+  ouvir();
+}
+let canal = null, atrasado = false;
+function renderRemoto() {
+  // não apaga o que a pessoa está digitando: atualiza só a faixa da guerra e redesenha depois
+  if (document.activeElement?.closest('#view form, #view input, #view textarea')) { atrasado = true; aplicarGuerra(sess()); return; }
+  render(true);
+}
+document.addEventListener('focusout', () => setTimeout(() => {
+  if (atrasado && !document.activeElement?.closest('#view form, #view input, #view textarea')) { atrasado = false; render(); }
+}, 80));
+function ouvir() {
+  if (canal) return;
+  canal = sb.channel('majestoso')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'estado' }, async p => {
+      if ((p.new?.versao || 0) > VERSAO) { try { aplicarRemoto(await baixarEstado()); renderRemoto(); } catch (e) {} }
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'contas' }, async () => {
+      try { await baixarContas(); renderRemoto(); } catch (e) {}
+    })
+    .subscribe();
+}
+
+/* Uma tela de login só. A conta define o papel:
+   papel 'admin' vê e edita tudo; papel 'membro' vê só o próprio clã. */
+const papel = a => a.papel || 'membro';
+const contasAdmin = () => DB.admins.filter(a => papel(a) === 'admin');
+function getSess() {
+  const a = UID && DB.admins.find(x => x.id === UID);
+  if (a && (papel(a) === 'admin' || clanById(a.clanId))) return { tipo: papel(a), user: a.user, clanId: a.clanId };
+  return null;
+}
+const sess = () => getSess();
+const isAdmin = () => sess()?.tipo === 'admin';
+async function logout() {
+  try { await sb?.auth.signOut(); } catch (e) {}
+  UID = null; DB.admins = [];
+  if (canal) { try { sb.removeChannel(canal); } catch (e) {} canal = null; }
+  location.hash = '#/inicio'; render();
+}
+// clã que a pessoa pode ver: membro = o seu; admin = o selecionado
+function ctxClan() {
+  const s = sess(); if (!s) return null;
+  if (s.tipo === 'membro') return clanById(s.clanId);
+  return clanById(ui.ctx) || DB.clans[0];
+}
+const podeVer = clanId => isAdmin() || sess()?.clanId === clanId;
+
+/* ---------- regras ---------- */
+const clanById = id => DB.clans.find(c => c.id === id);
+const cargoById = id => DB.cargos.find(c => c.id === id);
+const total = m => (+m.ataque || 0) + (+m.defesa || 0) + (+m.conflito || 0);
+const membrosDe = clanId => DB.membros.filter(m => m.clanId === clanId);
+const escada = () => DB.cargos.filter(c => !c.lideranca).sort((a, b) => a.fama - b.fama || a.ordem - b.ordem);
+function proximoCargo(m) {
+  const c = cargoById(m.cargoId);
+  if (!c || c.lideranca) return null;
+  return escada().find(x => x.fama > c.fama) || null;
+}
+const SCORE = { total: 'Total', ataque: 'Ataque', defesa: 'Defesa', conflito: 'Conflito' };
+const val = (m, k) => k === 'total' ? total(m) : (+m[k] || 0);
+function somaClan(c) {
+  const ms = membrosDe(c.id), s = f => ms.reduce((a, m) => a + (+m[f] || 0), 0);
+  const r = { c, n: ms.length, ataque: s('ataque'), defesa: s('defesa'), conflito: s('conflito'), famaMembros: s('fama'),
+    level: ms.length ? s('level') / ms.length : 0 };
+  r.total = r.ataque + r.defesa + r.conflito;
+  return r;
+}
+const clasRank = k => DB.clans.map(somaClan).sort((a, b) => b[k] - a[k]);
+const lider = c => { const ms = membrosDe(c.id); return ms.find(m => m.cargoId === 'lider') || ms.find(m => cargoById(m.cargoId)?.lideranca); };
+
+/* Plano de fama: o clã cobre até X% do que falta (limitado ao estoque),
+   priorizando quem está mais perto de subir. O resto o membro precisa conseguir. */
+function planoFama(clan) {
+  const pct = Math.min(100, Math.max(0, +clan.ajuda || 0)) / 100;
+  const linhas = membrosDe(clan.id).map(m => {
+    const p = proximoCargo(m);
+    const falta = p ? Math.max(0, p.fama - (+m.fama || 0)) : 0;
+    return { m, p, falta, envio: 0, precisa: falta };
+  });
+  let estoque = +clan.fama || 0;
+  [...linhas].filter(l => l.falta > 0).sort((a, b) => a.falta - b.falta).forEach(l => {
+    const e = Math.min(estoque, Math.floor(l.falta * pct));
+    l.envio = e; l.precisa = l.falta - e; estoque -= e;
+  });
+  const soma = k => linhas.reduce((s, l) => s + l[k], 0);
+  return { linhas, falta: soma('falta'), envio: soma('envio'), precisa: soma('precisa'), sobra: estoque };
+}
+
+/* ---------- UI helpers ---------- */
+let toastT;
+function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('show'), 2000); }
+// caixa de confirmação do próprio site (o confirm() do navegador é bloqueado em alguns navegadores/apps)
+function confirmar(msg, ok = 'Confirmar') {
+  return new Promise(res => {
+    const bg = document.createElement('div'); bg.className = 'cf-bg';
+    bg.innerHTML = `<div class="cf card" role="alertdialog" aria-modal="true" aria-labelledby="cfMsg"><p id="cfMsg">${esc(msg)}</p>
+      <div class="cf-btns"><button class="btn" data-cf="0">Cancelar</button><button class="btn gold" data-cf="1">${esc(ok)}</button></div></div>`;
+    const fim = v => { bg.remove(); document.removeEventListener('keydown', tecla, true); res(v); };
+    const tecla = ev => { if (ev.key === 'Escape') { ev.stopPropagation(); fim(false); } };
+    bg.addEventListener('click', ev => { ev.stopPropagation(); const b = ev.target.closest('[data-cf]'); if (b) fim(b.dataset.cf === '1'); else if (ev.target === bg) fim(false); });
+    document.addEventListener('keydown', tecla, true);
+    document.body.appendChild(bg); bg.querySelector('[data-cf="1"]').focus();
+  });
+}
+const emblem = (c, cls = 'emblem') => `<svg class="${cls}" viewBox="0 0 100 110" aria-hidden="true" style="--c:${esc(c.cor)}">
+  <path d="M50 3 L94 17 V52 C94 79 73 96 50 107 C27 96 6 79 6 52 V17 Z" fill="${esc(c.cor)}"/>
+  <path d="M50 10 L87 22 V52 C87 74 70 89 50 99 C30 89 13 74 13 52 V22 Z" fill="#100b08"/>
+  <path d="M30 34 L33 20 L42 28 L50 14 L58 28 L67 20 L70 34 Z" fill="${esc(c.cor)}"/>
+  <text x="50" y="80" text-anchor="middle" font-family="Cinzel,serif" font-weight="900" font-size="${c.tag.length > 2 ? 26 : 32}" fill="${esc(c.cor)}">${esc(c.tag)}</text></svg>`;
+const clanPill = c => c ? `<span style="--c:${esc(c.cor)}"><i class="dot"></i>${esc(c.nome)}</span>` : '—';
+const cargoPill = c => c ? `<span class="pill ${c.lideranca ? 'lead' : ''}">${esc(c.icone || '')} ${esc(c.nome)}</span>` : '—';
+const medal = i => ['🥇', '🥈', '🥉'][i] || '';
+const ui = { ctx: DB.clans[0]?.id, sel: null, rkSort: 'total', rkBusca: '', geral: false, famaBusca: '', admTab: 'membros', admClan: DB.clans[0]?.id || '', admBusca: '', avTipo: '*' };
+
+function podium(list, key, label) {
+  const top = list.slice(0, 3);
+  if (!top.length || val(top[0], key) === 0) return '';
+  return `<div class="podium">${[1, 0, 2].map(i => top[i] ? `
+    <div class="pod p${i + 1}" style="order:${i}">
+      <div class="medal">${medal(i)}</div>
+      <div class="nm" title="${esc(top[i].nome)}">${esc(top[i].nome)}</div>
+      <div class="cl">${esc(label(top[i]))}</div>
+      <div class="sc">${fmt(val(top[i], key))}</div>
+    </div>` : '<div></div>').join('')}</div>`;
+}
+
+/* ---------- páginas ---------- */
+const pages = {};
+
+pages.inicio = () => {
+  const c = ctxClan();
+  const t = somaClan(c);
+  const ms = membrosDe(c.id);
+  const pos = clasRank('total').findIndex(r => r.c.id === c.id);
+  const L = lider(c);
+  const top = (k) => [...ms].sort((a, b) => val(b, k) - val(a, k))[0];
+  const dest = [['ataque', 'Maior atacante', '⚔️', 'atk'], ['defesa', 'Muralha do clã', '🛡️', 'def'], ['conflito', 'Rei do conflito', '🌋', 'cfl']]
+    .map(([k, l, ic, cls]) => { const m = top(k); return `<div class="hl ${cls}"><span class="hl-ic">${ic}</span><div class="hl-k">${l}</div>
+      <div class="hl-n">${m && val(m, k) ? esc(m.nome) : '—'}</div><div class="hl-v">${m && val(m, k) ? fmt(val(m, k)) + ' pts' : 'sem pontos ainda'}</div></div>`; }).join('');
+  const ranking = [...ms].sort((a, b) => total(b) - total(a));
+  const lideres = ms.filter(m => cargoById(m.cargoId)?.lideranca).sort((a, b) => cargoById(a.cargoId).ordem - cargoById(b.cargoId).ordem).slice(0, 6);
+  const plano = planoFama(c);
+  const perto = plano.linhas.filter(l => l.p).sort((a, b) => a.falta - b.falta).slice(0, 5);
+  const usado = (+c.fama || 0) ? Math.min(100, plano.envio / c.fama * 100) : 0;
+
+  const pend = isAdmin() ? DB.pedidos.filter(p => p.status === 'pendente').length : 0;
+  return `
+  ${pend ? `<button class="novos" data-admtab="pedidos"><span class="novos-ic">✍️</span><span><b>${pend} ${pend > 1 ? 'pedidos' : 'pedido'} de troca de nick</b><small>Aguardando aprovação de um admin</small></span><span class="novos-go">Ver →</span></button>` : ''}
+  ${(() => { const nv = naoLidos(); return nv.length ? `<a class="novos" href="#/avisos">
+    <span class="novos-ic">🔔</span><span><b>${nv.length} ${nv.length > 1 ? 'novos avisos' : 'novo aviso'}</b>
+    <small>${nv.slice(0, 3).map(a => `${(TIPOS[a.tipo] || TIPOS.evento).ic} ${esc(a.titulo)}`).join(' · ')}</small></span><span class="novos-go">Ver →</span></a>` : ''; })()}
+  <section class="hero hero-clan" style="--c:${esc(c.cor)}">
+    ${emblem(c, 'hero-emb')}
+    <div class="hero-txt">
+      <div class="tag">Aliança MAJESTOSO · Clã ${esc(c.tag)}</div>
+      <h1 class="hero-clan-name">${esc(c.nome)}</h1>
+      <div class="hero-meta">
+        <span>👑 Líder: <b>${esc(L?.nome || '—')}</b></span>
+        <span>🦖 <b>${t.n}</b> membros</span>
+        <span>⭐ Level médio <b>${t.level.toFixed(1).replace('.', ',')}</b></span>
+        ${t.total ? `<span>🏆 <b>${pos + 1}º</b> entre os clãs</span>` : ''}
+      </div>
+    </div>
+  </section>
+
+  <div class="stats">
+    <div class="stat"><div class="k">Ataque do clã</div><div class="v atk">${fmt(t.ataque)}</div></div>
+    <div class="stat"><div class="k">Defesa do clã</div><div class="v def">${fmt(t.defesa)}</div></div>
+    <div class="stat"><div class="k">Conflito do clã</div><div class="v cfl">${fmt(t.conflito)}</div></div>
+    <div class="stat big"><div class="k">Poder total</div><div class="v">${fmt(t.total)}</div></div>
+  </div>
+
+  <h2 class="h-sec">Top méritos · 3 clãs</h2>
+  ${topMeritos()}
+
+  ${(() => { const av = meusAvisos().slice(0, 3), l = lidos(); return `<h2 class="h-sec">Últimos avisos</h2>
+  ${av.length ? `<div class="avisos">${av.map(a => avisoCard(a, !l.has(a.id))).join('')}</div>` : '<div class="note">Nenhum aviso por aqui ainda.</div>'}
+  <div style="text-align:center;margin-top:10px"><a class="btn" href="#/avisos">Ver todos os avisos →</a></div>`; })()}
+  ${(() => { const ev = proximosEventos().slice(0, 3); return `<h2 class="h-sec">Próximos eventos</h2>
+  <div class="eventos">${ev.map(eventoItem).join('') || '<div class="note">Nenhum evento marcado.</div>'}</div>
+  <div style="text-align:center;margin-top:10px"><a class="btn" href="#/calendario">Abrir calendário →</a></div>`; })()}
+
+  <h2 class="h-sec">Destaques do clã</h2>
+  <div class="hls">${dest}</div>
+
+  <h2 class="h-sec">Top 3 do clã</h2>
+  ${podium(ranking, 'total', m => cargoById(m.cargoId)?.nome || '') || '<div class="note">Nenhuma pontuação de batalha registrada ainda.</div>'}
+  <div style="text-align:center;margin-top:-6px"><a class="btn" href="#/clas">Ver ranking completo →</a></div>
+
+  <div class="${isAdmin() ? 'two' : 'one'}">
+    <section class="card">
+      <h3 class="h-card">Liderança</h3>
+      ${lideres.length ? `<ul class="lead-list">${lideres.map(m => { const cg = cargoById(m.cargoId); return `<li><span class="rank-ico">${esc(cg.icone || '★')}</span><span class="who"><b>${esc(m.nome)}</b><small>${esc(cg.nome)}</small></span></li>`; }).join('')}</ul>`
+        : '<p class="muted">Nenhum cargo de liderança definido.</p>'}
+      <a class="lnk" href="#/lideranca">Ver liderança →</a>
+    </section>
+    ${isAdmin() ? `<section class="card">
+      <h3 class="h-card">Fama do clã <span class="pill lead">liderança</span></h3>
+      <div class="fama-box">
+        <div><span>Estoque</span><b>${fmt(c.fama)}</b></div>
+        <div><span>Comprometido</span><b style="color:var(--ok)">${fmt(plano.envio)}</b></div>
+      </div>
+      <div class="prog wide"><i style="width:${usado.toFixed(0)}%"></i></div>
+      <div class="h-mini">Mais perto de subir de cargo</div>
+      ${perto.length ? `<ul class="near">${perto.map(l => `<li><b>${esc(l.m.nome)}</b><span>${l.falta ? 'faltam ' + fmt(l.falta) : '<span style="color:var(--ok)">pronto ✓</span>'} → ${esc(l.p.nome)}</span></li>`).join('')}</ul>` : '<p class="muted">Ninguém na escada de promoção.</p>'}
+      <a class="lnk" href="#/fama">Ver fama de todos →</a>
+    </section>` : ''}
+  </div>
+  ${comparativo()}`;
+};
+
+// top 3 de méritos (ataque + defesa + conflito) de cada clã — todo mundo vê
+function topMeritos() {
+  return `<div class="grid3">${clasRank('total').map(r => {
+    const top = membrosDe(r.c.id).filter(m => total(m) > 0).sort((a, b) => total(b) - total(a)).slice(0, 3);
+    return `<article class="card clan" style="--c:${esc(r.c.cor)}">
+      <div class="clan-head">${emblem(r.c)}<div><div class="clan-tag">${fmt(r.total)} méritos</div><div class="clan-name">${esc(r.c.nome)}</div></div></div>
+      ${top.length ? `<ol class="lead-list mer-list">${top.map((m, i) => `<li><span class="mer-md">${medal(i)}</span><span class="who"><b>${esc(m.nome)}</b>${gabOf(m.gabinete) ? gabPill(m.gabinete) : ''}</span><span class="mer-pts">${fmt(total(m))}</span></li>`).join('')}</ol>`
+        : '<p class="muted" style="position:relative">Sem pontos registrados ainda.</p>'}
+    </article>`;
+  }).join('')}</div>`;
+}
+
+// comparativo: todos veem; estoque de fama só admin
+function comparativo() {
+  const rows = clasRank('total'), adm = isAdmin();
+  return `<h2 class="h-sec">Comparativo dos clãs</h2>
+  <div class="tbl-wrap"><table><thead><tr><th>#</th><th>Clã</th><th class="n">Membros</th><th class="n">Ataque</th><th class="n">Defesa</th><th class="n">Conflito</th><th class="n">Total</th>${adm ? '<th class="n">Estoque fama</th>' : ''}</tr></thead><tbody>
+  ${rows.map((r, i) => `<tr><td class="pos">${i + 1}</td><td>${clanPill(r.c)}</td><td class="n">${r.n}</td><td class="n atk">${fmt(r.ataque)}</td><td class="n def">${fmt(r.defesa)}</td><td class="n cfl">${fmt(r.conflito)}</td><td class="n tot">${fmt(r.total)}</td>${adm ? `<td class="n">${fmt(r.c.fama)}</td>` : ''}</tr>`).join('')}
+  </tbody></table></div>`;
+}
+
+/* Clãs & Ranking: 3 cartões clicáveis; o clã escolhido mostra seu ranking */
+pages.clas = () => {
+  const k = ui.rkSort;
+  const own = ctxClan();
+  if (!ui.sel || !podeVer(ui.sel)) ui.sel = own.id;
+  const sel = clanById(ui.sel);
+  const rank = clasRank(k);
+  const cards = rank.map((r, i) => {
+    const ok = podeVer(r.c.id), on = !ui.geral && r.c.id === sel.id;
+    return `<button class="ccard ${on ? 'on' : ''} ${ok ? '' : 'locked'}" data-selclan="${r.c.id}" style="--c:${esc(r.c.cor)}" aria-pressed="${on}" ${ok ? '' : 'aria-disabled="true"'}>
+      <span class="ccard-pos">${r[k] ? (medal(i) || (i + 1) + 'º') : (i + 1) + 'º'}</span>
+      ${emblem(r.c)}
+      <span class="ccard-name">${esc(r.c.nome)}</span>
+      <span class="ccard-score"><b>${fmt(r[k])}</b><small>${SCORE[k]}</small></span>
+      <span class="ccard-sub">${r.n} membros · 👑 ${esc(lider(r.c)?.nome || '—')}</span>
+      <span class="ccard-cta">${ok ? (on ? 'Ranking aberto ▼' : 'Ver ranking →') : '🔒 Somente membros deste clã'}</span>
+    </button>`;
+  }).join('');
+
+  const sortTabs = `<div class="tabs">${Object.entries(SCORE).map(([v, l]) => `<button data-sort="${v}" class="${v === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  const th = (key, l) => `<th class="n ${k === key ? 's' : ''}">${l}</th>`;
+  let list = ui.geral ? [...DB.membros] : membrosDe(sel.id);
+  list.sort((a, b) => val(b, k) - val(a, k) || a.nome.localeCompare(b.nome));
+  const pos = new Map(list.map((m, i) => [m.id, i]));
+  const q = norm(ui.rkBusca);
+  const shown = q ? list.filter(m => norm(m.nome).includes(q)) : list;
+  const titulo = ui.geral ? 'Ranking geral · 3 clãs' : 'Ranking · ' + esc(sel.nome);
+
+  return `<h1 class="h-page">Clãs & Ranking</h1>
+    <p class="sub">A disputa entre os três clãs da aliança. ${isAdmin() ? 'Clique em um clã para ver o ranking dos membros.' : 'Clique no seu clã para ver o ranking dos membros.'}</p>
+    <div class="bar">${sortTabs}${isAdmin() ? `<button class="btn ${ui.geral ? 'gold' : ''}" id="geral">🌐 Ranking geral (3 clãs)</button>` : ''}</div>
+    <div class="ccards">${cards}</div>
+    <section class="rk-panel" id="rkPanel" style="--c:${esc(ui.geral ? '#d4a640' : sel.cor)}">
+      <div class="rk-head"><h2 class="h-sec" style="margin:0">${titulo}</h2>
+        <input class="inp search" id="rkBusca" placeholder="Buscar membro…" value="${esc(ui.rkBusca)}"></div>
+      ${podium(list, k, m => ui.geral ? (clanById(m.clanId)?.nome || '') : (cargoById(m.cargoId)?.nome || ''))}
+      <div class="tbl-wrap"><table><thead><tr><th>#</th><th>Membro</th>${ui.geral ? '<th>Clã</th>' : ''}<th>Cargo</th><th>Gabinete</th><th class="n">Lv</th>${th('ataque', 'Ataque')}${th('defesa', 'Defesa')}${th('conflito', 'Conflito')}${th('total', 'Total')}</tr></thead><tbody>
+      ${shown.map(m => { const i = pos.get(m.id); return `<tr class="top${i + 1}"><td class="pos">${val(m, k) ? (medal(i) || i + 1) : i + 1}</td><td><b>${esc(m.nome)}</b></td>${ui.geral ? `<td>${clanPill(clanById(m.clanId))}</td>` : ''}<td>${cargoPill(cargoById(m.cargoId))}</td><td>${gabPill(m.gabinete)}</td><td class="n">${m.level || '—'}</td><td class="n atk">${fmt(m.ataque)}</td><td class="n def">${fmt(m.defesa)}</td><td class="n cfl">${fmt(m.conflito)}</td><td class="n tot">${fmt(total(m))}</td></tr>`; }).join('') || '<tr><td colspan="10" class="empty">Nenhum membro encontrado.</td></tr>'}
+      </tbody></table></div>
+    </section>`;
+};
+
+pages.lideranca = () => {
+  const c = ctxClan();
+  const ls = membrosDe(c.id).filter(m => cargoById(m.cargoId)?.lideranca)
+    .sort((a, b) => cargoById(a.cargoId).ordem - cargoById(b.cargoId).ordem || a.nome.localeCompare(b.nome));
+  const grupos = DB.cargos.filter(x => x.lideranca).sort((a, b) => a.ordem - b.ordem)
+    .map(cg => ({ cg, ms: ls.filter(m => m.cargoId === cg.id) })).filter(g => g.ms.length);
+  return `<h1 class="h-page">Liderança</h1>
+    <p class="sub">Quem comanda o clã <b style="color:${esc(c.cor)}">${esc(c.nome)}</b>.</p>
+    ${grupos.length ? `<div class="grid3">${grupos.map(g => `<article class="card clan" style="--c:${esc(c.cor)}">
+      <div class="clan-head"><span class="rank-ico big">${esc(g.cg.icone || '★')}</span><div><div class="clan-tag">${g.ms.length} ${g.ms.length > 1 ? 'membros' : 'membro'}</div><div class="clan-name">${esc(g.cg.nome)}</div></div></div>
+      <ul class="lead-list">${g.ms.map(m => `<li><span class="who"><b>${esc(m.nome)}</b><small>Poder ${fmt(total(m))}</small></span><span class="muted">Lv ${m.level || '—'}</span></li>`).join('')}</ul>
+    </article>`).join('')}</div>` : '<div class="note">Nenhum cargo de liderança definido ainda.</div>'}`;
+};
+
+pages.fama = () => {
+  if (!isAdmin()) { location.hash = '#/inicio'; return pages.inicio(); }
+  const c = ctxClan();
+  const p = planoFama(c);
+  const adm = isAdmin();
+  const q = norm(ui.famaBusca);
+  const linhas = p.linhas
+    .filter(l => !q || norm(l.m.nome).includes(q))
+    .sort((a, b) => (b.falta > 0) - (a.falta > 0) || a.falta - b.falta || a.m.nome.localeCompare(b.m.nome));
+  return `<h1 class="h-page">Fama</h1>
+    <p class="sub">Estoque de fama do clã <b style="color:${esc(c.cor)}">${esc(c.nome)}</b> e quanto cada membro precisa para subir de cargo: quanto o clã envia e quanto o membro precisa conseguir por conta própria.</p>
+    <div class="stats" style="margin-top:0">
+      <div class="stat"><div class="k">Estoque do clã</div><div class="v">${fmt(c.fama)}</div></div>
+      <div class="stat"><div class="k">Falta (todos)</div><div class="v cfl">${fmt(p.falta)}</div></div>
+      <div class="stat"><div class="k">Clã vai enviar</div><div class="v" style="color:var(--ok)">${fmt(p.envio)}</div></div>
+      <div class="stat"><div class="k">Membros precisam conseguir</div><div class="v" style="color:var(--warn)">${fmt(p.precisa)}</div></div>
+    </div>
+    <div class="note" style="margin-top:16px">O clã cobre até <b>${c.ajuda}%</b> do que falta para cada membro, priorizando quem está mais perto de subir, até acabar o estoque. O restante aparece em <b style="color:var(--warn)">Precisa conseguir</b>: quando o membro juntar esse valor, o clã envia a parte dele.</div>
+    <div class="bar"><input class="inp search" id="famaBusca" placeholder="Buscar membro…" value="${esc(ui.famaBusca)}"></div>
+    <div class="tbl-wrap"><table><thead><tr><th>Membro</th><th>Cargo atual</th><th class="n">Fama</th><th>Próximo cargo</th><th>Progresso</th><th class="n">Falta</th><th class="n">Clã envia</th><th class="n">Precisa conseguir</th>${adm ? '<th></th>' : ''}</tr></thead><tbody>
+    ${linhas.map(l => {
+      const cg = cargoById(l.m.cargoId);
+      const base = cg && !cg.lideranca ? cg.fama : 0;
+      const pr = l.p ? Math.min(100, Math.max(0, ((+l.m.fama || 0) - base) / Math.max(1, l.p.fama - base) * 100)) : 100;
+      return `<tr><td><b>${esc(l.m.nome)}</b></td><td>${cargoPill(cg)}</td><td class="n">${fmt(l.m.fama)}</td>
+        <td>${l.p ? cargoPill(l.p) + ` <span class="muted">${fmt(l.p.fama)}</span>` : `<span class="muted">${cg?.lideranca ? 'Liderança' : 'Cargo máximo'}</span>`}</td>
+        <td><div class="prog ${l.p && l.falta === 0 ? 'done' : ''}"><i style="width:${pr.toFixed(0)}%"></i></div></td>
+        <td class="n">${l.p ? fmt(l.falta) : '—'}</td><td class="n send">${l.envio ? fmt(l.envio) : '—'}</td><td class="n need">${l.precisa ? fmt(l.precisa) : (l.p && l.falta === 0 ? '<span style="color:var(--ok)">Pronto ✓</span>' : '—')}</td>
+        ${adm ? `<td>${l.envio ? `<button class="btn sm gold" data-enviar="${l.m.id}" data-qtd="${l.envio}">Enviar ${fmt(l.envio)}</button>` : ''}</td>` : ''}</tr>`;
+    }).join('') || `<tr><td colspan="9" class="empty">Nenhum membro.</td></tr>`}
+    </tbody></table></div>`;
+};
+
+/* ---------- login único: a conta decide se é admin ou membro ---------- */
+pages.login = () => {
+  if (!PRONTO) return '<div class="login-wrap"><div class="login"><img src="logo.svg" alt=""><h2>MAJESTOSO</h2><p class="muted">Carregando…</p></div></div>';
+  const primeiro = PRIMEIRO;
+  return `<div class="login-wrap"><form class="login" id="loginForm">
+    ${sb ? '' : '<p class="err">Banco de dados não configurado (config.js).</p>'}
+    <img src="logo.svg" alt="">
+    <h2>MAJESTOSO</h2>
+    <div class="lk">Acesso restrito · Dino Storm</div>
+    ${primeiro ? '<p class="muted hint" style="margin:0 0 4px">Primeiro acesso: crie a conta do administrador principal.</p>' : ''}
+    <label for="lgUser">Usuário</label><input class="inp" id="lgUser" autocomplete="username" required maxlength="40">
+    <label for="lgPass">Senha</label><input class="inp" id="lgPass" type="password" autocomplete="${primeiro ? 'new-password' : 'current-password'}" required minlength="${primeiro ? 6 : 1}">
+    ${primeiro ? '<label for="lgPass2">Confirmar senha</label><input class="inp" id="lgPass2" type="password" autocomplete="new-password" required minlength="6">' : ''}
+    <button class="btn gold" type="submit">${primeiro ? 'Criar e entrar' : 'Entrar'}</button>
+    ${primeiro ? '' : '<p class="muted hint">Sem conta? Peça para a liderança do seu clã.</p>'}
+    <div class="err" id="lgErr" role="alert"></div>
+  </form></div>`;
+};
+
+/* ---------- admin ---------- */
+pages.admin = () => {
+  if (!isAdmin()) { location.hash = '#/inicio'; return pages.inicio(); }
+  const np = DB.pedidos.filter(p => p.status === 'pendente').length;
+  const tabs = [['membros', 'Membros & pontos'], ['pedidos', `Pedidos${np ? ` <span class="tab-n">${np}</span>` : ''}`], ['contas', 'Contas de acesso'], ['clas', 'Clãs & estoque'], ['cargos', 'Cargos'], ['envios', 'Envios de fama'], ['dados', 'Backup']];
+  return `<div class="adm-head"><div><h1 class="h-page">Área do Admin</h1><p class="sub" style="margin:0">Logado como <b>${esc(sess().user)}</b>. Alterações são salvas automaticamente.</p></div></div>
+    <div class="bar"><div class="tabs">${tabs.map(([v, l]) => `<button data-admtab="${v}" class="${ui.admTab === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+    <div class="adm">${admin[ui.admTab]()}</div>`;
+};
+
+const cargoOpts = sel => DB.cargos.slice().sort((a, b) => a.ordem - b.ordem).map(c => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.icone || '')} ${esc(c.nome)}</option>`).join('');
+const clanOpts = sel => DB.clans.map(c => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.nome)}</option>`).join('');
+const fIn = (ent, id, f, v, type = 'text', extra = '') => `<input class="inp" data-ent="${ent}" data-id="${id}" data-f="${f}" type="${type}" value="${esc(v)}" ${type === 'number' ? 'min="0" inputmode="numeric"' : ''} ${extra}>`;
+
+const admin = {
+  membros() {
+    const q = norm(ui.admBusca);
+    const ms = DB.membros.filter(m => (ui.admClan === '*' || m.clanId === ui.admClan) && (!q || norm(m.nome).includes(q)))
+      .sort((a, b) => (cargoById(a.cargoId)?.ordem ?? 99) - (cargoById(b.cargoId)?.ordem ?? 99) || a.nome.localeCompare(b.nome));
+    return `<form class="form-row" id="addMembro">
+      <label>Nick<input class="inp" name="nome" required maxlength="40"></label>
+      <label>Clã<select class="sel" name="clanId">${clanOpts(ui.admClan === '*' ? DB.clans[0]?.id : ui.admClan)}</select></label>
+      <label>Cargo<select class="sel" name="cargoId">${cargoOpts('memb')}</select></label>
+      <label>Level<input class="inp" name="level" type="number" min="0" max="99" value="1" style="width:80px"></label>
+      <button class="btn gold">+ Adicionar membro</button></form>
+    <div class="bar"><select class="sel" id="admClan"><option value="*">Todos os clãs</option>${clanOpts(ui.admClan)}</select>
+      <input class="inp search" id="admBusca" placeholder="Buscar nick…" value="${esc(ui.admBusca)}"><span class="muted">${ms.length} membros</span></div>
+    <div class="tbl-wrap"><table><thead><tr><th>Nick</th><th>Clã</th><th>Cargo</th><th>Gabinete</th><th class="n">Level</th><th class="n" style="color:var(--atk)">Ataque</th><th class="n" style="color:var(--def)">Defesa</th><th class="n" style="color:var(--cfl)">Conflito</th><th class="n">Fama</th><th></th></tr></thead><tbody>
+    ${ms.map(m => `<tr>
+      <td style="min-width:170px">${fIn('membros', m.id, 'nome', m.nome)}</td>
+      <td><select class="sel" data-ent="membros" data-id="${m.id}" data-f="clanId">${clanOpts(m.clanId)}</select></td>
+      <td><select class="sel" data-ent="membros" data-id="${m.id}" data-f="cargoId">${cargoOpts(m.cargoId)}</select></td>
+      <td><span class="gab-edit">${gabOf(m.gabinete) ? gabIcon(gabOf(m.gabinete)) : ''}<select class="sel" data-ent="membros" data-id="${m.id}" data-f="gabinete">${gabOpts(m.gabinete)}</select></span></td>
+      <td>${fIn('membros', m.id, 'level', m.level, 'number', 'style="width:70px"')}</td>
+      <td>${fIn('membros', m.id, 'ataque', m.ataque, 'number')}</td>
+      <td>${fIn('membros', m.id, 'defesa', m.defesa, 'number')}</td>
+      <td>${fIn('membros', m.id, 'conflito', m.conflito, 'number')}</td>
+      <td>${fIn('membros', m.id, 'fama', m.fama, 'number')}</td>
+      <td><button class="btn sm red" data-del="membros" data-id="${m.id}" title="Remover">✕</button></td></tr>`).join('') || '<tr><td colspan="10" class="empty">Nenhum membro.</td></tr>'}
+    </tbody></table></div>`;
+  },
+  pedidos() {
+    const ps = DB.pedidos.slice().sort((a, b) => (a.status === 'pendente' ? 0 : 1) - (b.status === 'pendente' ? 0 : 1) || b.criado - a.criado);
+    const sit = p => p.status === 'pendente' ? '<span class="pill">⏳ Pendente</span>'
+      : `<span class="pill ${p.status === 'aprovado' ? 'ok' : 'lead'}">${p.status === 'aprovado' ? '✓ Aprovado' : '✕ Recusado'}</span> <small class="muted">por ${esc(p.decididoPor || '—')}</small>`;
+    return `<div class="note">Pedidos de <b>troca de nick</b> feitos pelos membros em <b>Minha conta</b>. Ao aprovar, o nick muda no site na hora. Fama e gabinete o membro muda sozinho, sem aprovação.</div>
+    <div class="tbl-wrap"><table><thead><tr><th>Data</th><th>Clã</th><th>Nick atual</th><th>Novo nick</th><th>Pedido por</th><th>Situação</th><th></th></tr></thead><tbody>
+    ${ps.map(p => `<tr><td>${new Date(p.criado).toLocaleString('pt-BR')}</td><td>${clanPill(clanById(p.clanId))}</td><td>${esc(p.de)}</td><td><b>${esc(p.para)}</b></td><td class="muted">${esc(p.por)}</td><td>${sit(p)}</td>
+      <td style="text-align:right;white-space:nowrap">${p.status === 'pendente' ? `<button class="btn sm gold" data-aprovar="${p.id}">Aprovar</button> <button class="btn sm red" data-recusar="${p.id}">Recusar</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">Nenhum pedido.</td></tr>'}
+    </tbody></table></div>`;
+  },
+  clas() {
+    return `<div class="note">O <b>estoque de fama</b> é o que o clã guarda para ajudar os membros e a <b>% de ajuda</b> define quanto do que falta o clã cobre.</div>
+    <div class="tbl-wrap"><table><thead><tr><th>Cor</th><th>Nome do clã</th><th>Sigla</th><th class="n">Estoque de fama</th><th class="n">% ajuda</th></tr></thead><tbody>
+    ${DB.clans.map(c => `<tr><td><input type="color" data-ent="clans" data-id="${c.id}" data-f="cor" value="${esc(c.cor)}"></td>
+      <td style="min-width:220px">${fIn('clans', c.id, 'nome', c.nome)}</td><td>${fIn('clans', c.id, 'tag', c.tag, 'text', 'maxlength="4" style="width:70px"')}</td>
+      <td>${fIn('clans', c.id, 'fama', c.fama, 'number', 'style="width:140px"')}</td><td>${fIn('clans', c.id, 'ajuda', c.ajuda, 'number', 'max="100" style="width:80px"')}</td></tr>`).join('')}
+    </tbody></table></div>`;
+  },
+  cargos() {
+    const cs = DB.cargos.slice().sort((a, b) => a.ordem - b.ordem);
+    return `<div class="note"><b>Liderança</b> marca os cargos que aparecem na página de Liderança (não sobem por fama). Os demais formam a escada de promoção, em ordem de <b>fama necessária</b>.</div>
+    <form class="form-row" id="addCargo"><label>Nome<input class="inp" name="nome" required maxlength="30"></label>
+      <label>Ícone<input class="inp" name="icone" maxlength="4" style="width:70px" value="⭐"></label>
+      <label>Fama necessária<input class="inp" name="fama" type="number" min="0" value="0"></label>
+      <label class="chk" style="flex-direction:row;align-self:center"><input type="checkbox" name="lideranca"> Liderança</label>
+      <button class="btn gold">+ Adicionar cargo</button></form>
+    <div class="tbl-wrap"><table><thead><tr><th class="n">Ordem</th><th>Ícone</th><th>Cargo</th><th class="n">Fama necessária</th><th>Liderança</th><th class="n">Membros</th><th></th></tr></thead><tbody>
+    ${cs.map(c => `<tr><td>${fIn('cargos', c.id, 'ordem', c.ordem, 'number', 'style="width:70px"')}</td><td>${fIn('cargos', c.id, 'icone', c.icone || '', 'text', 'maxlength="4" style="width:60px"')}</td>
+      <td style="min-width:180px">${fIn('cargos', c.id, 'nome', c.nome)}</td><td>${fIn('cargos', c.id, 'fama', c.fama, 'number', 'style="width:130px"')}</td>
+      <td><input type="checkbox" data-ent="cargos" data-id="${c.id}" data-f="lideranca" ${c.lideranca ? 'checked' : ''} aria-label="Liderança"></td>
+      <td class="n">${DB.membros.filter(m => m.cargoId === c.id).length}</td>
+      <td><button class="btn sm red" data-del="cargos" data-id="${c.id}" title="Remover">✕</button></td></tr>`).join('')}
+    </tbody></table></div>`;
+  },
+  envios() {
+    const ms = DB.membros.slice().sort((a, b) => a.nome.localeCompare(b.nome));
+    return `<div class="note">Registrar um envio <b>tira do estoque do clã</b> e <b>soma na fama do membro</b>. Na página <b>Fama</b> há botões de envio com o valor sugerido.</div>
+    <form class="form-row" id="addEnvio"><label style="flex:1;min-width:220px">Membro<select class="sel" name="membroId" required>${ms.map(m => `<option value="${m.id}">${esc(m.nome)} — ${esc(clanById(m.clanId)?.tag || '')}</option>`).join('')}</select></label>
+      <label>Quantidade<input class="inp" name="qtd" type="number" min="1" required></label>
+      <button class="btn gold">Registrar envio</button></form>
+    <div class="tbl-wrap"><table><thead><tr><th>Data</th><th>Clã</th><th>Membro</th><th class="n">Fama enviada</th><th>Por</th></tr></thead><tbody>
+    ${DB.envios.slice().reverse().map(e => `<tr><td>${new Date(e.data).toLocaleString('pt-BR')}</td><td>${clanPill(clanById(e.clanId))}</td><td>${esc(DB.membros.find(m => m.id === e.membroId)?.nome || e.nome || '—')}</td><td class="n send">${fmt(e.qtd)}</td><td class="muted">${esc(e.por || '')}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">Nenhum envio registrado.</td></tr>'}
+    </tbody></table></div>`;
+  },
+  contas() {
+    const me = sess().user;
+    const contas = DB.admins.slice().sort((a, b) => (papel(a) === 'admin' ? 0 : 1) - (papel(b) === 'admin' ? 0 : 1) || a.user.localeCompare(b.user));
+    return `<div class="note">Todos entram pela mesma tela de login. A conta define o acesso: <b>Admin</b> vê e edita tudo (inclusive a fama); <b>Membro</b> vê só o próprio clã.
+      Não existe "esqueci a senha": se alguém esquecer, um admin troca a senha aqui.</div>
+    <form class="form-row" id="addConta"><label>Usuário<input class="inp" name="user" required maxlength="40" autocomplete="off"></label>
+      <label>Senha (mín. 6)<input class="inp" name="pw" type="password" required minlength="6" autocomplete="new-password"></label>
+      <label>Tipo<select class="sel" name="papel"><option value="membro">Membro</option><option value="admin">Admin</option></select></label>
+      <label>Clã (para membro)<select class="sel" name="clanId">${clanOpts(ui.ctx)}</select></label>
+      <label>Personagem<select class="sel" name="membroId">${membroOpts('')}</select></label>
+      <button class="btn gold">+ Criar conta</button></form>
+    <div class="tbl-wrap"><table><thead><tr><th>Usuário</th><th>Tipo</th><th>Clã</th><th>Personagem</th><th>Trocar senha</th><th></th></tr></thead><tbody>
+    ${contas.map(a => `<tr><td><b>${esc(a.user)}</b> ${a.user === me ? '<span class="pill">você</span>' : ''}</td>
+      <td><span class="pill ${papel(a) === 'admin' ? 'lead' : ''}">${papel(a) === 'admin' ? '👑 Admin' : '🦖 Membro'}</span></td>
+      <td>${papel(a) === 'admin' ? '<span class="muted">todos</span>' : clanPill(clanById(a.clanId))}</td>
+      <td><select class="sel" data-ligar="${a.id}" aria-label="Personagem de ${esc(a.user)}">${membroOpts(a.membroId)}</select></td>
+      <td><form class="pw-form" data-novasenha="${a.id}"><input class="inp" name="pw" type="password" minlength="6" required placeholder="Nova senha" autocomplete="new-password" style="width:140px"><button class="btn sm gold">Trocar</button></form></td>
+      <td style="text-align:right">${a.user !== me ? `<button class="btn sm red" data-deladmin="${a.id}">Remover</button>` : ''}</td></tr>`).join('')}
+    </tbody></table></div>`;
+  },
+  dados() {
+    return `<div class="note warn">Os dados ficam no <b>banco de dados</b> (Supabase) e todo mundo vê a mesma coisa. Mesmo assim, faça um backup de vez em quando.</div>
+    <div class="bar"><button class="btn gold" id="exportar">⬇ Exportar backup (.json)</button>
+      <label class="btn">⬆ Importar backup<input type="file" id="importar" accept="application/json,.json" hidden></label>
+      <button class="btn red" id="zerarPontos">Zerar pontos de batalha</button></div>
+    <p class="muted">Última alteração: ${new Date(DB.atualizado).toLocaleString('pt-BR')}</p>`;
+  },
+};
+
+/* ---------- avisos: Guerra, Eventos, Cybers ---------- */
+const TIPOS = {
+  guerra: { nome: 'Guerra', ic: '⚔️', cor: '#ff4d3a' },
+  evento: { nome: 'Eventos', ic: '🎉', cor: '#d4a640' },
+  cyber: { nome: 'Cybers', ic: '🤖', cor: '#36d2ff' },
+};
+if (!Array.isArray(DB.avisos)) DB.avisos = [];
+
+/* ---------- minha conta / meu personagem ---------- */
+if (!Array.isArray(DB.pedidos)) DB.pedidos = [];
+// liga cada conta ao personagem de mesmo nick, se ainda não estiver ligada
+DB.admins.forEach(a => {
+  if (a.membroId && DB.membros.some(m => m.id === a.membroId)) return;
+  const m = DB.membros.find(x => norm(x.nome) === norm(a.user) && (papel(a) === 'admin' || x.clanId === a.clanId));
+  if (m) a.membroId = m.id;
+});
+const minhaConta = () => DB.admins.find(a => a.id === UID);
+const meuPersonagem = () => { const a = minhaConta(); return a && DB.membros.find(m => m.id === a.membroId); };
+const membroOpts = sel => '<option value="">— nenhum —</option>' + DB.clans.map(c => `<optgroup label="${esc(c.nome)}">${membrosDe(c.id).slice().sort((a, b) => a.nome.localeCompare(b.nome)).map(m => `<option value="${m.id}" ${m.id === sel ? 'selected' : ''}>${esc(m.nome)}</option>`).join('')}</optgroup>`).join('');
+
+pages.conta = () => {
+  const a = minhaConta(), m = meuPersonagem();
+  const c = m && clanById(m.clanId);
+  const ped = m && DB.pedidos.find(p => p.membroId === m.id && p.status === 'pendente');
+  const ult = m && DB.pedidos.filter(p => p.membroId === m.id && p.status !== 'pendente').sort((x, y) => y.decidido - x.decidido)[0];
+  return `<h1 class="h-page">Minha conta</h1>
+    <p class="sub">Logado como <b>${esc(a.user)}</b> · ${papel(a) === 'admin' ? '👑 Admin' : '🦖 Membro'}</p>
+    <div class="two">
+      <section class="card">
+        <h3 class="h-card">Meu personagem</h3>
+        ${m ? `<div class="clan-head me-head" style="--c:${esc(c.cor)}">${emblem(c)}<div><div class="clan-name">${esc(m.nome)}</div>
+            <div class="me-sub">${esc(c.nome)} · Lv ${m.level || '—'} · ${cargoPill(cargoById(m.cargoId))} ${gabPill(m.gabinete)}</div></div></div>
+          <form class="me-row" id="meNick"><label>Nick<input class="inp" name="nick" maxlength="40" required value="${esc(ped ? ped.para : m.nome)}"></label><button class="btn gold">Pedir troca</button></form>
+          <p class="me-hint">${ped ? `⏳ Aguardando aprovação: <b>${esc(ped.de)}</b> → <b>${esc(ped.para)}</b>`
+            : ult ? (ult.status === 'aprovado' ? `✅ Troca para <b>${esc(ult.para)}</b> aprovada por ${esc(ult.decididoPor)}.` : `❌ Troca para <b>${esc(ult.para)}</b> recusada por ${esc(ult.decididoPor)}.`)
+            : 'Troca de nick vai para aprovação dos admins.'}</p>
+          <form class="me-row" id="meFama"><label>Minha fama atual<input class="inp" name="fama" type="number" min="0" inputmode="numeric" value="${+m.fama || 0}"></label><button class="btn gold">Salvar</button></form>
+          <p class="me-hint">Muda na hora. Só você e os admins veem sua fama.</p>
+          <form class="me-row" id="meGab"><label>Cargo na prefeitura (gabinete)<select class="sel" name="gabinete">${gabOpts(m.gabinete)}</select></label><button class="btn gold">Salvar</button></form>
+          <p class="me-hint">Muda na hora.</p>`
+        : `<p class="muted">Sua conta ainda não está ligada a um personagem. Peça para um admin ligar em <b>Admin › Contas de acesso</b>.</p>`}
+      </section>
+      <section class="card">
+        <h3 class="h-card">Trocar senha</h3>
+        <form id="meSenha" class="me-col">
+          <label>Senha atual<input class="inp" name="atual" type="password" required autocomplete="current-password"></label>
+          <label>Nova senha (mín. 6)<input class="inp" name="nova" type="password" required minlength="6" autocomplete="new-password"></label>
+          <label>Confirmar nova senha<input class="inp" name="nova2" type="password" required minlength="6" autocomplete="new-password"></label>
+          <button class="btn gold">Trocar senha</button>
+          <div class="err" id="meErr" role="alert"></div>
+        </form>
+      </section>
+    </div>`;
+};
+// admin vê todos; membro vê os gerais (todos os clãs) e os do próprio clã
+const meusAvisos = () => (DB.avisos || []).filter(a => a.clanId === '*' || podeVer(a.clanId)).sort((a, b) => b.criado - a.criado);
+const lidosKey = () => 'majestoso:lidos:' + (sess()?.user || '').toLowerCase();
+function lidos() { try { return new Set(JSON.parse(localStorage.getItem(lidosKey()) || '[]')); } catch (e) { return new Set(); } }
+function marcarLidos(ids) { const s = lidos(); ids.forEach(i => s.add(i)); try { localStorage.setItem(lidosKey(), JSON.stringify([...s])); } catch (e) {} }
+const naoLidos = () => { const l = lidos(); return meusAvisos().filter(a => !l.has(a.id)); };
+const quando = ts => new Date(ts).toLocaleString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+function avisoCard(a, novo) {
+  const t = TIPOS[a.tipo] || TIPOS.evento;
+  const passou = a.quando && a.quando < Date.now() - 3 * 3600e3;
+  const alvo = a.clanId === '*' ? 'Todos os clãs' : (clanById(a.clanId)?.nome || '—');
+  return `<article class="aviso ${novo ? 'novo' : ''} ${passou ? 'passou' : ''}" style="--t:${t.cor}">
+    <div class="aviso-ic">${t.ic}</div>
+    <div class="aviso-body">
+      <div class="aviso-top"><span class="aviso-tipo">${t.nome}</span>${novo ? '<span class="aviso-novo">Novo</span>' : ''}${passou ? '<span class="muted">encerrado</span>' : ''}</div>
+      <h3>${esc(a.titulo)}</h3>
+      ${a.texto ? `<p>${esc(a.texto).replace(/\n/g, '<br>')}</p>` : ''}
+      <div class="aviso-meta">${a.quando ? `<span>🕒 <b>${quando(a.quando)}</b></span>` : ''}<span>🎯 ${esc(alvo)}</span><span class="muted">por ${esc(a.por || '—')} · ${new Date(a.criado).toLocaleDateString('pt-BR')}</span></div>
+    </div>
+    ${isAdmin() ? `<button class="btn sm red" data-delaviso="${a.id}" title="Remover aviso">✕</button>` : ''}
+  </article>`;
+}
+
+pages.avisos = () => {
+  const l = lidos();
+  const todos = meusAvisos();
+  const lista = ui.avTipo === '*' ? todos : todos.filter(a => a.tipo === ui.avTipo);
+  const cont = k => todos.filter(a => k === '*' || a.tipo === k).length;
+  const filtros = [['*', 'Todos', '🔔'], ...Object.entries(TIPOS).map(([k, t]) => [k, t.nome, t.ic])];
+  const pad = new Date(Date.now() + 864e5); pad.setMinutes(0, 0, 0);
+  const local = new Date(pad - pad.getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
+  return `<h1 class="h-page">Avisos</h1>
+    <p class="sub">Notificações de guerra, eventos e cybers da aliança${isAdmin() ? '' : ' e do seu clã'}.</p>
+    ${guerraCard()}
+    ${isAdmin() ? `<form class="card aviso-form" id="addAviso">
+      <h3 class="h-card">Novo aviso</h3>
+      <div class="form-row" style="margin:0">
+        <label>Tipo<select class="sel" name="tipo">${Object.entries(TIPOS).map(([k, t]) => `<option value="${k}">${t.ic} ${t.nome}</option>`).join('')}</select></label>
+        <label>Para<select class="sel" name="clanId"><option value="*">Todos os clãs</option>${clanOpts('')}</select></label>
+        <label>Data e hora (opcional)<input class="inp" type="datetime-local" name="quando" value="${local}"></label>
+      </div>
+      <label class="full">Título<input class="inp" name="titulo" required maxlength="80" placeholder="Ex.: Guerra contra o clã X — todos online!"></label>
+      <label class="full">Mensagem<textarea class="inp" name="texto" rows="3" maxlength="600" placeholder="Detalhes, estratégia, onde se reunir…"></textarea></label>
+      <button class="btn gold">📣 Publicar aviso</button>
+    </form>` : ''}
+    <div class="bar"><div class="tabs">${filtros.map(([k, n, ic]) => `<button data-avtipo="${k}" class="${ui.avTipo === k ? 'on' : ''}">${ic} ${n} <small>${cont(k)}</small></button>`).join('')}</div></div>
+    <div class="avisos">${lista.map(a => avisoCard(a, !l.has(a.id))).join('') || '<div class="note">Nenhum aviso por aqui ainda.</div>'}</div>`;
+};
+
+/* ---------- calendário de eventos ---------- */
+if (!Array.isArray(DB.eventos)) DB.eventos = [];
+const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+const p2 = n => String(n).padStart(2, '0');
+const diaKey = ts => { const d = new Date(ts); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; };
+const meusEventos = () => DB.eventos.filter(e => e.clanId === '*' || podeVer(e.clanId)).sort((a, b) => a.inicio - b.inicio);
+const proximosEventos = () => { const h = new Date(); h.setHours(0, 0, 0, 0); return meusEventos().filter(e => e.inicio >= h.getTime()); };
+function eventoItem(e) {
+  const d = new Date(e.inicio);
+  const alvo = e.clanId === '*' ? 'Todos os clãs' : (clanById(e.clanId)?.nome || '—');
+  return `<article class="evento ${e.inicio < Date.now() - 6 * 3600e3 ? 'passou' : ''}">
+    <div class="ev-data"><b>${p2(d.getDate())}</b><small>${MESES[d.getMonth()].slice(0, 3)}</small></div>
+    <div class="ev-body"><h3>${esc(e.titulo)}</h3>
+      <div class="aviso-meta"><span>🕒 <b>${e.diaInteiro ? 'Dia todo' : `${p2(d.getHours())}:${p2(d.getMinutes())}`}</b> · ${d.toLocaleDateString('pt-BR', { weekday: 'long' })}</span><span>🎯 ${esc(alvo)}</span></div>
+      ${e.texto ? `<p>${esc(e.texto).replace(/\n/g, '<br>')}</p>` : ''}</div>
+    ${isAdmin() ? `<button class="btn sm red" data-delevento="${e.id}" title="Remover evento">✕</button>` : ''}
+  </article>`;
+}
+pages.calendario = () => {
+  const hoje = new Date();
+  if (!ui.calMes) ui.calMes = new Date(hoje.getFullYear(), hoje.getMonth(), 1).getTime();
+  if (!ui.calDia) ui.calDia = diaKey(hoje);
+  const m0 = new Date(ui.calMes), ano = m0.getFullYear(), mes = m0.getMonth();
+  const porDia = {}; meusEventos().forEach(e => (porDia[diaKey(e.inicio)] ||= []).push(e));
+  const nDias = new Date(ano, mes + 1, 0).getDate(), linhas = Math.ceil((m0.getDay() + nDias) / 7);
+  const celulas = Array.from({ length: linhas * 7 }, (_, i) => {
+    const d = new Date(ano, mes, 1 - m0.getDay() + i), k = diaKey(d), evs = porDia[k] || [];
+    return `<button class="cal-d ${d.getMonth() !== mes ? 'fora' : ''} ${k === diaKey(hoje) ? 'hoje' : ''} ${k === ui.calDia ? 'sel' : ''} ${evs.length ? 'tem' : ''}" data-caldia="${k}" aria-label="${d.toLocaleDateString('pt-BR')}${evs.length ? `, ${evs.length} evento(s)` : ''}">
+      <span class="cal-n">${d.getDate()}</span>${evs.slice(0, 2).map(e => `<span class="cal-ev">${esc(e.titulo)}</span>`).join('')}${evs.length > 2 ? `<span class="cal-mais">+${evs.length - 2}</span>` : ''}</button>`;
+  }).join('');
+  const doDia = porDia[ui.calDia] || [];
+  const [ya, mo, da] = ui.calDia.split('-');
+  const prox = proximosEventos().slice(0, 8);
+  return `<h1 class="h-page">Calendário</h1>
+    <p class="sub">Eventos marcados da aliança${isAdmin() ? '' : ' e do seu clã'}. Para alertas urgentes, use os Avisos.</p>
+    <div class="cal-wrap">
+      <section class="card cal">
+        <div class="cal-top"><button class="btn sm" data-calnav="-1" aria-label="Mês anterior">‹</button>
+          <h3 class="h-card" style="margin:0">${MESES[mes]} ${ano}</h3>
+          <button class="btn sm" data-calnav="1" aria-label="Próximo mês">›</button><button class="btn sm" data-calnav="0">Hoje</button></div>
+        <div class="cal-sem">${['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map(s => `<span>${s}</span>`).join('')}</div>
+        <div class="cal-grid">${celulas}</div>
+      </section>
+      <section>
+        <h2 class="h-sec">${da}/${mo}/${ya}</h2>
+        <div class="eventos">${doDia.map(eventoItem).join('') || '<div class="note">Nenhum evento neste dia.</div>'}</div>
+        ${isAdmin() ? `<form class="card aviso-form" id="addEvento" style="margin-top:14px">
+          <h3 class="h-card">Novo evento</h3>
+          <div class="form-row" style="margin:0">
+            <label>Data<input class="inp" type="date" name="data" required value="${ui.calDia}"></label>
+            <label>Hora (opcional)<input class="inp" type="time" name="hora"></label>
+            <label>Para<select class="sel" name="clanId"><option value="*">Todos os clãs</option>${clanOpts('')}</select></label>
+          </div>
+          <label class="full">Título<input class="inp" name="titulo" required maxlength="80" placeholder="Ex.: Evento de cyber, torneio interno…"></label>
+          <label class="full">Detalhes<textarea class="inp" name="texto" rows="2" maxlength="400"></textarea></label>
+          <button class="btn gold">📅 Adicionar ao calendário</button>
+        </form>` : ''}
+      </section>
+    </div>
+    <h2 class="h-sec">Próximos eventos</h2>
+    <div class="eventos">${prox.map(eventoItem).join('') || '<div class="note">Nenhum evento marcado.</div>'}</div>`;
+};
+
+/* ---------- modo guerra ---------- */
+const guerra = () => DB.guerra?.ativa ? DB.guerra : null;
+function guerraCard() {
+  if (!isAdmin()) return '';
+  const g = guerra();
+  return g ? `<div class="card guerra-card on"><div><b>⚔️ Modo guerra ATIVO</b>${g.contra ? ` contra <b>${esc(g.contra)}</b>` : ''}<small>Ligado por ${esc(g.por)} às ${quando(g.desde)}. O site está piscando e os avisos apitando para todos.</small></div>
+      <button class="btn" data-guerra="off">🕊️ Encerrar guerra</button></div>`
+    : `<form class="card guerra-card" id="guerraForm"><div><b>⚔️ Modo guerra</b><small>Liga o alerta de guerra para todo mundo: site piscando, GUERRA no fundo e avisos apitando até serem lidos.</small></div>
+      <input class="inp" name="contra" maxlength="40" placeholder="Contra quem? (opcional)"><button class="btn red">⚔️ Ativar modo guerra</button></form>`;
+}
+// apito (Web Audio; o navegador só deixa tocar depois do primeiro clique na página)
+const MUDO = 'majestoso:mudo';
+const mudo = () => { try { return localStorage.getItem(MUDO) === '1'; } catch (e) { return false; } };
+let actx = null;
+function audio() { try { actx ||= new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch (e) {} return actx; }
+function apito() {
+  const bell = $('#bell'); bell.classList.remove('toca'); void bell.offsetWidth; bell.classList.add('toca');
+  if (mudo() || !audio()) return;
+  const t = actx.currentTime;
+  [0, .2, .4].forEach((dt, i) => {
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = 'square'; o.frequency.value = i % 2 ? 620 : 880;
+    g.gain.setValueAtTime(.0001, t + dt); g.gain.exponentialRampToValueAtTime(.08, t + dt + .02); g.gain.exponentialRampToValueAtTime(.0001, t + dt + .16);
+    o.connect(g).connect(actx.destination); o.start(t + dt); o.stop(t + dt + .18);
+  });
+}
+document.addEventListener('pointerdown', audio, { once: true });
+setInterval(() => { if (sess() && guerra() && naoLidos().length) apito(); }, 15000);
+// hino de guerra: hino.m4a (na pasta do site) tocando em loop no fundo enquanto a guerra durar
+const hinoAudio = new Audio('hino.m4a');
+hinoAudio.loop = true; hinoAudio.preload = 'none';
+function hino() {
+  const quer = !!(sess() && guerra()) && !mudo();
+  if (quer) { if (hinoAudio.paused) hinoAudio.play().catch(() => {}); }
+  else if (!hinoAudio.paused) { hinoAudio.pause(); hinoAudio.currentTime = 0; }
+}
+// navegador só libera som depois de um clique/toque na página
+document.addEventListener('pointerdown', () => hino(), true);
+document.addEventListener('keydown', () => hino(), true);
+function aplicarGuerra(s) {
+  hino();
+  const g = s && guerra();
+  document.body.classList.toggle('guerra', !!g);
+  const bar = $('#warBar'); bar.hidden = !g;
+  if (!g) return;
+  const n = naoLidos().length;
+  bar.innerHTML = `<span class="war-tag">⚔️ GUERRA</span><span>${g.contra ? `Contra <b>${esc(g.contra)}</b> · ` : ''}desde ${quando(g.desde)}</span>
+    ${n ? `<a href="#/avisos">${n} ${n > 1 ? 'avisos não lidos' : 'aviso não lido'} →</a>` : ''}
+    <button class="war-som" data-mudo="1" title="${mudo() ? 'Ligar som' : 'Silenciar apito e hino'}">${mudo() ? '🔇' : '🔊'}</button>
+    ${isAdmin() ? '<button class="war-som" data-guerra="off">🕊️ Encerrar</button>' : ''}`;
+  const bg = $('#warBg');
+  if (!bg.childElementCount) bg.innerHTML = Array.from({ length: 9 }, (_, i) => `<div class="war-row ${i % 2 ? 'r' : ''}">${'GUERRA · WAR · '.repeat(12)}</div>`).join('');
+}
+
+/* ---------- roteador ---------- */
+function route() { return (location.hash.replace(/^#\/?/, '') || 'inicio').split('?')[0]; }
+function render(keepFocus) {
+  const s = sess();
+  const r = !s ? 'login' : (pages[route()] && route() !== 'login' ? route() : 'inicio');
+  const active = keepFocus && document.activeElement?.id;
+  const pos = active && document.activeElement.selectionStart;
+  $('#view').innerHTML = pages[r]();
+  // navegação
+  const nav = $('#nav');
+  nav.hidden = !s; $('#menuBtn').hidden = !s;
+  $('#navAdmin').hidden = !isAdmin();
+  $('#navFama').hidden = !isAdmin(); // fama: só a liderança (admins)
+  nav.querySelectorAll('a').forEach(a => a.classList.toggle('on', a.dataset.r === r));
+  const c = s && ctxClan();
+  $('#navCtx').innerHTML = !s ? '' : isAdmin()
+    ? `<select class="sel ctx-sel" id="ctxSel" aria-label="Clã em foco">${clanOpts(ui.ctx)}</select>`
+    : `<span class="ctx-pill" style="--c:${esc(c.cor)}"><i class="dot"></i>${esc(c.nome)}</span>`;
+  // abrir a página de avisos marca os visíveis como lidos (o destaque "Novo" fica até sair)
+  if (r === 'avisos') marcarLidos(meusAvisos().map(a => a.id));
+  const n = s ? naoLidos().length : 0;
+  $('#bell').hidden = !s;
+  $('#bellN').hidden = !n; $('#bellN').textContent = n > 9 ? '9+' : n;
+  $('#bell').setAttribute('aria-label', n ? `Avisos: ${n} novo(s)` : 'Avisos');
+  aplicarGuerra(s);
+  if (active) { const el = document.getElementById(active); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch (e) {} } }
+}
+window.addEventListener('hashchange', () => { $('#nav').classList.remove('open'); render(); window.scrollTo(0, 0); });
+$('#menuBtn').addEventListener('click', e => { const o = $('#nav').classList.toggle('open'); e.currentTarget.setAttribute('aria-expanded', o); });
+$('#navOut').addEventListener('click', logout);
+
+/* ---------- eventos ---------- */
+document.addEventListener('click', async e => {
+  const t = e.target.closest('button');
+  if (!t || t.id === 'navOut') return;
+  const d = t.dataset;
+  if (d.selclan) {
+    if (!podeVer(d.selclan)) return toast('🔒 Você só pode ver o ranking do seu clã');
+    ui.sel = d.selclan; ui.geral = false; render();
+    $('#rkPanel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  else if (d.sort) { ui.rkSort = d.sort; render(); }
+  else if (t.id === 'geral') { ui.geral = !ui.geral; render(); }
+  else if (d.admtab) { ui.admTab = d.admtab; if (route() !== 'admin') location.hash = '#/admin'; else render(); }
+  else if ((d.aprovar || d.recusar) && isAdmin()) {
+    const p = DB.pedidos.find(x => x.id === (d.aprovar || d.recusar)); if (!p || p.status !== 'pendente') return;
+    if (d.aprovar) {
+      const m = DB.membros.find(x => x.id === p.membroId); if (!m) return toast('Esse membro não existe mais');
+      if (DB.membros.some(x => x.id !== m.id && norm(x.nome) === norm(p.para))) return toast('Já existe um membro com esse nick');
+      m.nome = p.para;
+    }
+    Object.assign(p, { status: d.aprovar ? 'aprovado' : 'recusado', decidido: Date.now(), decididoPor: sess().user });
+    save(d.aprovar ? `Nick trocado para ${p.para}` : 'Pedido recusado'); render();
+  }
+  else if (d.del && isAdmin()) {
+    if (d.del === 'cargos' && DB.membros.some(m => m.cargoId === d.id)) return toast('Há membros com esse cargo — mude-os antes');
+    const it = DB[d.del].find(x => x.id === d.id);
+    if (!await confirmar(`Remover "${it?.nome}"?`)) return;
+    DB[d.del] = DB[d.del].filter(x => x.id !== d.id); save('Removido'); render();
+  }
+  else if (d.avtipo) { ui.avTipo = d.avtipo; render(); }
+  else if (d.caldia) { ui.calDia = d.caldia; const [y, m] = d.caldia.split('-'); ui.calMes = new Date(+y, m - 1, 1).getTime(); render(); }
+  else if (d.calnav) {
+    const m0 = new Date(ui.calMes), h = new Date();
+    if (d.calnav === '0') { ui.calMes = new Date(h.getFullYear(), h.getMonth(), 1).getTime(); ui.calDia = diaKey(h); }
+    else ui.calMes = new Date(m0.getFullYear(), m0.getMonth() + +d.calnav, 1).getTime();
+    render();
+  }
+  else if (d.delevento && isAdmin()) {
+    if (!await confirmar('Remover este evento?')) return;
+    DB.eventos = DB.eventos.filter(e => e.id !== d.delevento); save('Evento removido'); render();
+  }
+  else if (d.mudo) { try { localStorage.setItem(MUDO, mudo() ? '0' : '1'); } catch (e) {} toast(mudo() ? 'Apito silenciado neste aparelho' : 'Apito ligado'); render(); }
+  else if (d.guerra === 'off' && isAdmin()) {
+    if (!await confirmar('Encerrar o modo guerra para todo mundo?', '🕊️ Encerrar guerra')) return;
+    DB.guerra = { ...DB.guerra, ativa: false, fim: Date.now() }; save('Modo guerra encerrado'); render();
+  }
+  else if (d.delaviso && isAdmin()) {
+    if (!await confirmar('Remover este aviso?')) return;
+    DB.avisos = DB.avisos.filter(a => a.id !== d.delaviso); save('Aviso removido'); render();
+  }
+  else if (d.deladmin && isAdmin()) {
+    const a = DB.admins.find(x => x.id === d.deladmin); if (!a) return;
+    if (!await confirmar(`Remover a conta "${a.user}"?`)) return;
+    const { error } = await sb.rpc('admin_remover', { alvo: a.id });
+    if (error) return toast('Não deu para remover: ' + error.message);
+    await baixarContas(); toast('Conta removida'); render();
+  }
+  else if (d.enviar && isAdmin()) {
+    const m = DB.membros.find(x => x.id === d.enviar);
+    const v = prompt(`Quanto de fama enviar para ${m.nome}?`, d.qtd);
+    if (v !== null) registrarEnvio(m, num(v));
+  }
+  else if (t.id === 'exportar') {
+    const blob = new Blob([JSON.stringify(DB, null, 1)], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+    a.download = `majestoso-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click(); URL.revokeObjectURL(a.href);
+  }
+  else if (t.id === 'zerarPontos' && isAdmin()) {
+    if (!await confirmar('Zerar ataque, defesa e conflito de TODOS os membros? (fama não é alterada)')) return;
+    DB.membros.forEach(m => { m.ataque = m.defesa = m.conflito = 0; }); save('Pontos zerados'); render();
+  }
+});
+
+function registrarEnvio(m, qtd) {
+  const c = clanById(m.clanId);
+  if (!qtd) return toast('Quantidade inválida');
+  if (qtd > (+c.fama || 0)) return toast(`Estoque insuficiente (${fmt(c.fama)})`);
+  c.fama = (+c.fama || 0) - qtd; m.fama = (+m.fama || 0) + qtd;
+  DB.envios.push({ id: uid(), data: Date.now(), clanId: c.id, membroId: m.id, nome: m.nome, qtd, por: sess().user });
+  save(`Enviado ${fmt(qtd)} de fama para ${m.nome}`); render();
+}
+
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (t.id === 'rkBusca') { ui.rkBusca = t.value; render(true); }
+  else if (t.id === 'famaBusca') { ui.famaBusca = t.value; render(true); }
+  else if (t.id === 'admBusca') { ui.admBusca = t.value; render(true); }
+});
+
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.id === 'ctxSel') { ui.ctx = t.value; ui.sel = t.value; ui.geral = false; render(); return; }
+  if (t.id === 'admClan') { ui.admClan = t.value; render(); return; }
+  if (t.id === 'importar') {
+    const f = t.files[0]; if (!f) return;
+    f.text().then(async txt => {
+      const d = JSON.parse(txt);
+      if (!Array.isArray(d.clans) || !Array.isArray(d.membros)) throw 0;
+      if (!await confirmar('Substituir TODOS os dados atuais pelo backup?')) return;
+      const contas = DB.admins; DB = d; DB.admins = contas; normalizar(); save('Backup importado'); render();
+    }).catch(() => toast('Arquivo de backup inválido'));
+    return;
+  }
+  if (t.dataset.ligar && isAdmin()) {
+    const a = DB.admins.find(x => x.id === t.dataset.ligar), m = DB.membros.find(x => x.id === t.value);
+    if (!a) return;
+    const up = { membro_id: m ? m.id : null };
+    if (m && papel(a) === 'membro') up.clan_id = m.clanId;
+    sb.from('contas').update(up).eq('id', a.id).then(async ({ error }) => {
+      if (error) return toast('Não deu para salvar: ' + error.message);
+      await baixarContas(); toast(m ? `${a.user} ligado a ${m.nome}` : 'Personagem desligado'); render();
+    });
+    return;
+  }
+  const { ent, id, f } = t.dataset;
+  if (!ent || !isAdmin()) return;
+  const it = DB[ent].find(x => x.id === id); if (!it) return;
+  if (t.type === 'checkbox') it[f] = t.checked;
+  else if (t.type === 'number') it[f] = f === 'ajuda' ? Math.min(100, num(t.value)) : num(t.value);
+  else { const v = t.value.trim(); if (!v && f === 'nome') { t.value = it[f]; return toast('Nome não pode ficar vazio'); } it[f] = v; }
+  save();
+  if (t.tagName === 'SELECT' || t.type === 'color' || t.type === 'checkbox' || f === 'ordem') render();
+});
+
+document.addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target, fd = Object.fromEntries(new FormData(f));
+  if (f.id === 'loginForm') {
+    const err = $('#lgErr'), pw = $('#lgPass').value, user = $('#lgUser').value.trim();
+    if (!sb) { err.textContent = 'Banco de dados não configurado (config.js).'; return; }
+    if (!window.crypto?.subtle) { err.textContent = 'Abra o site por https.'; return; }
+    err.textContent = 'Verificando…';
+    const email = await emailDe(user);
+    if (PRIMEIRO) {
+      if (pw !== $('#lgPass2').value) { err.textContent = 'As senhas não conferem.'; return; }
+      const { data, error } = await sb.auth.signUp({ email, password: pw });
+      if (error || !data.session) { err.textContent = 'Não deu para criar: ' + (error?.message || 'desligue "Confirm email" no Supabase.'); return; }
+      const { data: ok } = await sb.rpc('primeiro_admin', { nome: user });
+      if (!ok) { await sb.auth.signOut(); PRIMEIRO = false; render(); toast('Já existe administrador. Entre com sua conta.'); return; }
+      UID = data.user.id; PRIMEIRO = false;
+      try { await entrarNaNuvem(); } catch (x) { err.textContent = 'Erro ao carregar os dados: ' + x.message; return; }
+      ui.admTab = 'contas'; location.hash = '#/admin'; render(); toast('Administrador criado'); return;
+    }
+    const { data, error } = await sb.auth.signInWithPassword({ email, password: pw });
+    if (error) { err.textContent = 'Usuário ou senha inválidos.'; $('#lgPass').value = ''; return; }
+    UID = data.user.id;
+    try { await entrarNaNuvem(); } catch (x) { err.textContent = 'Erro ao carregar os dados: ' + x.message; return; }
+    const a = minhaConta();
+    if (!a || !sess()) { await logout(); toast('Essa conta não tem acesso. Fale com um admin.'); return; }
+    if (papel(a) === 'membro') { ui.sel = a.clanId; ui.ctx = a.clanId; }
+    location.hash = '#/inicio'; render(); toast('Bem-vindo, ' + a.user);
+    return;
+  }
+  // telas do próprio membro (qualquer conta logada)
+  const eu = minhaConta(), meu = meuPersonagem();
+  if (f.id === 'meSenha' && eu) {
+    const err = $('#meErr');
+    if (fd.nova !== fd.nova2) { err.textContent = 'As senhas novas não conferem.'; return; }
+    err.textContent = 'Verificando…';
+    const conf = await sbAvulso().auth.signInWithPassword({ email: await emailDe(eu.user), password: fd.atual });
+    if (conf.error) { err.textContent = 'Senha atual incorreta.'; return; }
+    const { error } = await sb.auth.updateUser({ password: fd.nova });
+    if (error) { err.textContent = 'Não deu para trocar: ' + error.message; return; }
+    toast('Senha trocada'); render(); return;
+  }
+  if (f.id === 'meNick' && meu) {
+    const novo = fd.nick.trim();
+    if (!novo) return toast('Nick não pode ficar vazio');
+    if (DB.membros.some(x => x.id !== meu.id && norm(x.nome) === norm(novo))) return toast('Já existe um membro com esse nick');
+    DB.pedidos = DB.pedidos.filter(p => !(p.membroId === meu.id && p.status === 'pendente'));
+    if (novo === meu.nome) { save('Pedido cancelado'); render(); return; }
+    DB.pedidos.push({ id: uid(), tipo: 'nick', membroId: meu.id, clanId: meu.clanId, de: meu.nome, para: novo, por: eu.user, criado: Date.now(), status: 'pendente' });
+    save('Pedido enviado para os admins'); render(); return;
+  }
+  if (f.id === 'meFama' && meu) { meu.fama = num(fd.fama); save('Fama atualizada'); render(); return; }
+  if (f.id === 'meGab' && meu) { meu.gabinete = gabOf(fd.gabinete) ? fd.gabinete : ''; save('Gabinete atualizado'); render(); return; }
+  if (!isAdmin()) return;
+  if (f.dataset.novasenha) {
+    const a = DB.admins.find(x => x.id === f.dataset.novasenha); if (!a) return;
+    const { error } = a.id === UID ? await sb.auth.updateUser({ password: fd.pw }) : await sb.rpc('admin_senha', { alvo: a.id, nova: fd.pw });
+    if (error) return toast('Não deu para trocar: ' + error.message);
+    toast(`Senha de ${a.user} trocada`); render();
+  } else if (f.id === 'addMembro') {
+    DB.membros.push({ id: uid(), nome: fd.nome.trim(), clanId: fd.clanId, cargoId: fd.cargoId, level: num(fd.level), ataque: 0, defesa: 0, conflito: 0, fama: 0 });
+    save('Membro adicionado'); render();
+  } else if (f.id === 'addCargo') {
+    DB.cargos.push({ id: uid(), nome: fd.nome.trim(), icone: fd.icone, fama: num(fd.fama), lideranca: !!fd.lideranca, ordem: Math.max(0, ...DB.cargos.map(c => c.ordem)) + 1 });
+    save('Cargo adicionado'); render();
+  } else if (f.id === 'addEnvio') {
+    registrarEnvio(DB.membros.find(m => m.id === fd.membroId), num(fd.qtd));
+  } else if (f.id === 'addAviso') {
+    const q = fd.quando ? new Date(fd.quando).getTime() : null;
+    const a = { id: uid(), tipo: TIPOS[fd.tipo] ? fd.tipo : 'evento', titulo: fd.titulo.trim(), texto: (fd.texto || '').trim(),
+      quando: Number.isFinite(q) ? q : null, clanId: fd.clanId || '*', criado: Date.now(), por: sess().user };
+    (DB.avisos = DB.avisos || []).push(a); marcarLidos([a.id]); save('Aviso publicado'); render();
+  } else if (f.id === 'addEvento') {
+    const hora = /^\d\d:\d\d$/.test(fd.hora || '') ? fd.hora : '';
+    const ini = new Date(`${fd.data}T${hora || '00:00'}`).getTime();
+    if (!Number.isFinite(ini)) return toast('Data inválida');
+    DB.eventos.push({ id: uid(), titulo: fd.titulo.trim(), texto: (fd.texto || '').trim(), inicio: ini, diaInteiro: !hora, clanId: fd.clanId || '*', criado: Date.now(), por: sess().user });
+    ui.calDia = fd.data; save('Evento adicionado'); render();
+  } else if (f.id === 'guerraForm') {
+    const contra = (fd.contra || '').trim();
+    DB.guerra = { ativa: true, contra, desde: Date.now(), por: sess().user };
+    // aviso de guerra: é ele que fica apitando até cada um ler
+    DB.avisos.push({ id: uid(), tipo: 'guerra', titulo: contra ? `⚔️ GUERRA contra ${contra}!` : '⚔️ ESTAMOS EM GUERRA!', texto: 'Modo guerra ativado. Todos online e atentos aos avisos.',
+      quando: Date.now(), clanId: '*', criado: Date.now(), por: sess().user });
+    save('⚔️ Modo guerra ativado'); render();
+  } else if (f.id === 'addConta') {
+    const user = fd.user.trim();
+    if (DB.admins.some(a => a.user.toLowerCase() === user.toLowerCase())) return toast('Esse usuário já existe');
+    const pap = fd.papel === 'admin' ? 'admin' : 'membro';
+    // personagem: o escolhido, ou o de mesmo nick
+    const pm = DB.membros.find(m => m.id === fd.membroId) || DB.membros.find(m => norm(m.nome) === norm(user) && (pap === 'admin' || m.clanId === fd.clanId));
+    toast('Criando conta…');
+    const { data, error } = await sbAvulso().auth.signUp({ email: await emailDe(user), password: fd.pw });
+    if (error || !data.user) return toast('Não deu para criar: ' + (error?.message || 'erro desconhecido'));
+    const { error: e2 } = await sb.from('contas').insert({ id: data.user.id, usuario: user, papel: pap,
+      clan_id: pap === 'membro' ? (pm?.clanId || fd.clanId) : null, membro_id: pm?.id || null });
+    if (e2) return toast('Não deu para criar: ' + e2.message);
+    await baixarContas(); toast(`Conta de ${pap} criada`); render();
+  }
+});
+
+async function iniciar() {
+  if (sb) {
+    try {
+      const { data: { session } } = await sb.auth.getSession();
+      if (session) { UID = session.user.id; await entrarNaNuvem(); }
+      if (!sess()) { UID = null; const { data } = await sb.rpc('tem_admin'); PRIMEIRO = data === false; }
+    } catch (e) { toast('Sem conexão com o banco de dados'); }
+    sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_OUT' && UID) { UID = null; DB.admins = []; render(); } });
+  }
+  PRONTO = true; render();
+}
+render(); iniciar();
+})();

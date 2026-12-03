@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MAJESTOSO · Dino Storm</title>
+<meta name="description" content="Central da aliança MAJESTOSO no Dino Storm: clãs, liderança, ranking de batalha e fama.">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;900&family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="storm" aria-hidden="true"><div class="flash"></div></div>
+<div class="war-bg" id="warBg" aria-hidden="true"></div>
+
+<header class="topbar">
+  <a class="brand" href="#/inicio" aria-label="MAJESTOSO — início">
+    <img src="logo.svg" alt="" width="44" height="48">
+    <span class="brand-text"><b>MAJESTOSO</b><small>Dino Storm</small></span>
+  </a>
+  <a class="bell" id="bell" href="#/avisos" hidden aria-label="Avisos">🔔<span class="bell-n" id="bellN" hidden></span></a>
+  <button class="menu-btn" id="menuBtn" aria-label="Abrir menu" aria-expanded="false">☰</button>
+  <nav class="nav" id="nav" hidden>
+    <a href="#/inicio" data-r="inicio">Início</a>
+    <a href="#/clas" data-r="clas">Clãs & Ranking</a>
+    <a href="#/lideranca" data-r="lideranca">Liderança</a>
+    <a href="#/avisos" data-r="avisos">Avisos</a>
+    <a href="#/calendario" data-r="calendario">Calendário</a>
+    <a href="#/fama" data-r="fama" id="navFama" hidden>Fama</a>
+    <a href="#/conta" data-r="conta">Minha conta</a>
+    <a href="#/admin" data-r="admin" class="nav-admin" id="navAdmin" hidden>Admin</a>
+    <span class="nav-ctx" id="navCtx"></span>
+    <button class="nav-out" id="navOut" type="button" title="Sair">Sair</button>
+  </nav>
+</header>
+<div class="war-bar" id="warBar" role="alert" hidden></div>
+
+<main id="view" tabindex="-1"></main>
+
+<footer class="foot">
+  <div class="foot-brand"><img src="logo.svg" alt="" width="28" height="30"><span>MAJESTOSO · Três clãs, uma dinastia.</span></div>
+  <div class="foot-dev">Desenvolvido por <b>Espindula</b> · <a href="https://g-espindula97.github.io" target="_blank" rel="noopener">DVLA — Tecnologia sob medida ↗</a></div>
+</footer>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script src="roster.js"></script>
+<script src="gabinetes.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
