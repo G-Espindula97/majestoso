@@ -121,7 +121,7 @@ main{flex:1;width:100%;max-width:1240px;margin:0 auto;padding:28px clamp(16px,4v
 .tabs{display:inline-flex;flex-wrap:wrap;gap:4px;padding:4px;border-radius:12px;background:var(--panel);border:1px solid var(--line)}
 .tabs button{border:0;background:none;padding:9px 14px;border-radius:9px;cursor:pointer;font-weight:700;color:var(--muted);letter-spacing:.04em}
 .tabs button.on{background:linear-gradient(180deg,var(--gold-hi),var(--gold));color:#1a1208}
-.sel,.inp{background:#0e0a08;border:1px solid var(--line-2);border-radius:10px;padding:9px 12px;min-width:0}
+.sel,.inp{background:#0e0a08;border:1px solid var(--line-2);border-radius:10px;padding:9px 12px;min-width:0;color:var(--text)}
 .sel{cursor:pointer}
 .inp:focus,.sel:focus{border-color:var(--gold);outline:none;box-shadow:0 0 0 3px rgba(212,166,64,.18)}
 .search{flex:1;min-width:180px}
