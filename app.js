@@ -12,7 +12,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const fmt = n => (Math.round(Number(n) || 0)).toLocaleString('pt-BR');
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-3);
 const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-const num = v => Math.max(0, Math.round(Number(String(v).replace(/\./g, '').replace(',', '.')) || 0));
+const num = v => Math.min(Number.MAX_SAFE_INTEGER, parseInt(String(v ?? '').replace(/[^0-9]/g, ''), 10) || 0); // só dígitos: aceita 1.250.000, 1,250,000, 1 250 000
 
 /* ---------- dados iniciais (da planilha) ---------- */
 function seed() {
@@ -212,7 +212,7 @@ async function logout() {
 // clã que a pessoa pode ver: membro = o seu; admin = o selecionado
 function ctxClan() {
   const s = sess(); if (!s) return null;
-  if (s.tipo === 'membro') return clanById(s.clanId);
+  if (s.tipo !== 'admin') return clanById(s.clanId);
   return clanById(ui.ctx) || DB.clans[0];
 }
 const podeVer = clanId => isAdmin() || sess()?.clanId === clanId;
@@ -475,7 +475,7 @@ pages.fama = () => {
       <div class="stat"><div class="k">Clã vai enviar</div><div class="v" style="color:var(--ok)">${fmt(p.envio)}</div></div>
       <div class="stat"><div class="k">Membros precisam conseguir</div><div class="v" style="color:var(--warn)">${fmt(p.precisa)}</div></div>
     </div>
-    <div class="note" style="margin-top:16px">O clã cobre até <b>${c.ajuda}%</b> do que falta para cada membro, priorizando quem está mais perto de subir, até acabar o estoque. O restante aparece em <b style="color:var(--warn)">Precisa conseguir</b>: quando o membro juntar esse valor, o clã envia a parte dele.</div>
+    <div class="note" style="margin-top:16px">O clã cobre até <b>${+c.ajuda || 0}%</b> do que falta para cada membro, priorizando quem está mais perto de subir, até acabar o estoque. O restante aparece em <b style="color:var(--warn)">Precisa conseguir</b>: quando o membro juntar esse valor, o clã envia a parte dele.</div>
     <div class="bar"><input class="inp search" id="famaBusca" placeholder="Buscar membro…" value="${esc(ui.famaBusca)}"></div>
     <div class="tbl-wrap"><table><thead><tr><th>Membro</th><th>Cargo atual</th><th class="n">Fama</th><th>Próximo cargo</th><th>Progresso</th><th class="n">Falta</th><th class="n">Clã envia</th><th class="n">Precisa conseguir</th>${adm ? '<th></th>' : ''}</tr></thead><tbody>
     ${linhas.map(l => {
@@ -559,12 +559,12 @@ pages.admin = () => {
   const tabs = [['membros', 'Membros & pontos'], ['pedidos', `Pedidos${np ? ` <span class="tab-n">${np}</span>` : ''}`], ...(isMaster() ? [['contas', 'Contas de acesso']] : []), ['clas', 'Clãs & estoque'], ['cargos', 'Cargos'], ['envios', 'Envios de fama'], ['dados', 'Backup']];
   return `<div class="adm-head"><div><h1 class="h-page">Área do Admin</h1><p class="sub" style="margin:0">Logado como <b>${esc(sess().user)}</b>. Alterações são salvas automaticamente.</p></div></div>
     <div class="bar"><div class="tabs">${tabs.map(([v, l]) => `<button data-admtab="${v}" class="${ui.admTab === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
-    <div class="adm">${(ui.admTab === 'contas' && !isMaster() ? admin.membros : admin[ui.admTab])()}</div>`;
+    <div class="adm ${['membros', 'contas'].includes(ui.admTab) ? '' : 'compact'}">${(ui.admTab === 'contas' && !isMaster() ? admin.membros : admin[ui.admTab])()}</div>`;
 };
 
 const cargoOpts = sel => DB.cargos.slice().sort((a, b) => a.ordem - b.ordem).map(c => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.icone || '')} ${esc(c.nome)}</option>`).join('');
 const clanOpts = sel => DB.clans.map(c => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.nome)}</option>`).join('');
-const fIn = (ent, id, f, v, type = 'text', extra = '') => `<input class="inp" data-ent="${ent}" data-id="${id}" data-f="${f}" type="${type}" value="${esc(v)}" ${type === 'number' ? 'min="0" inputmode="numeric"' : ''} ${extra}>`;
+const fIn = (ent, id, f, v, type = 'text', extra = '') => `<input class="inp" data-ent="${ent}" data-id="${id}" data-f="${f}" type="${type === 'number' ? 'text' : type}" value="${type === 'number' ? fmt(v) : esc(v)}" ${type === 'number' ? 'data-num="1" inputmode="numeric" autocomplete="off"' : ''} ${extra}>`;
 
 const admin = {
   membros() {
@@ -616,7 +616,7 @@ const admin = {
     return `<div class="note"><b>Liderança</b> marca os cargos que aparecem na página de Liderança (não sobem por fama). Os demais formam a escada de promoção, em ordem de <b>fama necessária</b>.</div>
     <form class="form-row" id="addCargo"><label>Nome<input class="inp" name="nome" required maxlength="30"></label>
       <label>Ícone<input class="inp" name="icone" maxlength="4" style="width:70px" value="⭐"></label>
-      <label>Fama necessária<input class="inp" name="fama" type="number" min="0" value="0"></label>
+      <label>Fama necessária<input class="inp" name="fama" type="text" inputmode="numeric" autocomplete="off" value="0"></label>
       <label class="chk" style="flex-direction:row;align-self:center"><input type="checkbox" name="lideranca"> Liderança</label>
       <button class="btn gold">+ Adicionar cargo</button></form>
     <div class="tbl-wrap"><table><thead><tr><th class="n">Ordem</th><th>Ícone</th><th>Cargo</th><th class="n">Fama necessária</th><th>Liderança</th><th class="n">Membros</th><th></th></tr></thead><tbody>
@@ -631,7 +631,7 @@ const admin = {
     const ms = DB.membros.slice().sort((a, b) => a.nome.localeCompare(b.nome));
     return `<div class="note">Registrar um envio <b>tira do estoque do clã</b> e <b>soma na fama do membro</b>. Na página <b>Fama</b> há botões de envio com o valor sugerido.</div>
     <form class="form-row" id="addEnvio"><label style="flex:1;min-width:220px">Membro<select class="sel" name="membroId" required>${ms.map(m => `<option value="${m.id}">${esc(m.nome)} — ${esc(clanById(m.clanId)?.tag || '')}</option>`).join('')}</select></label>
-      <label>Quantidade<input class="inp" name="qtd" type="number" min="1" required></label>
+      <label>Quantidade<input class="inp" name="qtd" type="text" inputmode="numeric" autocomplete="off" required></label>
       <button class="btn gold">Registrar envio</button></form>
     <div class="tbl-wrap"><table><thead><tr><th>Data</th><th>Clã</th><th>Membro</th><th class="n">Fama enviada</th><th>Por</th></tr></thead><tbody>
     ${DB.envios.slice().reverse().map(e => `<tr><td>${new Date(e.data).toLocaleString('pt-BR')}</td><td>${clanPill(clanById(e.clanId))}</td><td>${esc(DB.membros.find(m => m.id === e.membroId)?.nome || e.nome || '—')}</td><td class="n send">${fmt(e.qtd)}</td><td class="muted">${esc(e.por || '')}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">Nenhum envio registrado.</td></tr>'}
@@ -720,7 +720,7 @@ pages.conta = () => {
           <p class="me-hint">${ped ? `⏳ Aguardando aprovação: <b>${esc(ped.de)}</b> → <b>${esc(ped.para)}</b>`
             : ult ? (ult.status === 'aprovado' ? `✅ Troca para <b>${esc(ult.para)}</b> aprovada por ${esc(ult.decididoPor)}.` : `❌ Troca para <b>${esc(ult.para)}</b> recusada por ${esc(ult.decididoPor)}.`)
             : 'Troca de nick vai para aprovação dos admins.'}</p>
-          <form class="me-row" id="meFama"><label>Minha fama atual<input class="inp" name="fama" type="number" min="0" inputmode="numeric" value="${+m.fama || 0}"></label><button class="btn gold">Salvar</button></form>
+          <form class="me-row" id="meFama"><label>Minha fama atual<input class="inp" name="fama" type="text" inputmode="numeric" autocomplete="off" value="${fmt(m.fama)}"></label><button class="btn gold">Salvar</button></form>
           <p class="me-hint">Muda na hora. Só você e os admins veem sua fama.</p>
           <form class="me-row" id="meGab"><label>Cargo na prefeitura (gabinete)<select class="sel" name="gabinete">${gabOpts(m.gabinete)}</select></label><button class="btn gold">Salvar</button></form>
           <p class="me-hint">Muda na hora.</p>`
@@ -1031,7 +1031,8 @@ document.addEventListener('click', async e => {
 });
 
 function registrarEnvio(m, qtd) {
-  const c = clanById(m.clanId);
+  const c = m && clanById(m.clanId);
+  if (!c) return toast('Membro sem clã');
   if (!qtd) return toast('Quantidade inválida');
   if (qtd > (+c.fama || 0)) return toast(`Estoque insuficiente (${fmt(c.fama)})`);
   c.fama = (+c.fama || 0) - qtd; m.fama = (+m.fama || 0) + qtd;
@@ -1097,7 +1098,7 @@ document.addEventListener('change', e => {
   if (!ent || !isAdmin()) return;
   const it = DB[ent].find(x => x.id === id); if (!it) return;
   if (t.type === 'checkbox') it[f] = t.checked;
-  else if (t.type === 'number') it[f] = f === 'ajuda' ? Math.min(100, num(t.value)) : num(t.value);
+  else if (t.dataset.num) { it[f] = f === 'ajuda' ? Math.min(100, num(t.value)) : num(t.value); t.value = fmt(it[f]); }
   else { const v = t.value.trim(); if (!v && f === 'nome') { t.value = it[f]; return toast('Nome não pode ficar vazio'); } it[f] = v; }
   save();
   if (t.tagName === 'SELECT' || t.type === 'color' || t.type === 'checkbox' || f === 'ordem') render();

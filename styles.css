@@ -419,3 +419,8 @@ main.wide{max-width:none;padding-left:clamp(16px,2vw,32px);padding-right:clamp(1
 #tblContas .pw-form .inp{width:130px;padding:6px 8px}
 #tblContas .row-acts{flex-wrap:nowrap}
 #tblContas td:first-child b{display:inline-block;max-width:200px;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
+/* números das tabelas do admin alinhados com o título da coluna */
+.adm td:has(> input[data-num]){text-align:right}
+.adm input[data-num]{width:110px;text-align:right;font-family:var(--num);font-size:16px;font-variant-numeric:tabular-nums}
+/* abas com poucas colunas não esticam na tela toda */
+.adm.compact{max-width:1200px}
