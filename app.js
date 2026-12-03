@@ -282,7 +282,7 @@ const emblem = (c, cls = 'emblem') => `<svg class="${cls}" viewBox="0 0 100 110"
 const clanPill = c => c ? `<span style="--c:${esc(c.cor)}"><i class="dot"></i>${esc(c.nome)}</span>` : '—';
 const cargoPill = c => c ? `<span class="pill ${c.lideranca ? 'lead' : ''}">${esc(c.icone || '')} ${esc(c.nome)}</span>` : '—';
 const medal = i => ['🥇', '🥈', '🥉'][i] || '';
-const ui = { ctx: DB.clans[0]?.id, sel: null, rkSort: 'total', rkBusca: '', geral: false, famaBusca: '', admTab: 'membros', admClan: DB.clans[0]?.id || '', admBusca: '', avTipo: '*' };
+const ui = { ctx: DB.clans[0]?.id, sel: null, rkSort: 'total', rkBusca: '', geral: false, famaBusca: '', admTab: 'membros', admClan: DB.clans[0]?.id || '', admBusca: '', avTipo: '*', contaBusca: '', contaFiltro: '' };
 
 function podium(list, key, label) {
   const top = list.slice(0, 3);
@@ -605,9 +605,12 @@ const admin = {
     return `<div class="note">Cada membro tem uma conta e o <b>usuário é o nick</b> dele. O <b>Tipo</b> define o acesso: <b>Admin master</b> (só ele vê esta tela), <b>Admin</b> vê e edita tudo (inclusive a fama), <b>Staff</b> e <b>Membro</b> veem só o próprio clã. O <b>Cargo no jogo</b> é o do personagem ligado.
       Contas marcadas <b>⏳ sem senha</b> ainda não podem entrar: clique em <b>🎲 Gerar senha</b> e mande a senha para o membro.
       Não existe "esqueci a senha": se alguém esquecer, gere outra aqui.</div>
+    <div class="busca-contas">
+      <input class="inp" id="buscaConta" type="search" value="${esc(ui.contaBusca)}" placeholder="🔍 Buscar membro: nick, personagem ou clã…" aria-label="Buscar membro" autocomplete="off">
+      <select class="sel" id="filtroConta" aria-label="Filtrar contas"><option value="">Todas</option>${[['sem', '⏳ Sem senha'], ...Object.entries(NIVEIS)].map(([v, l]) => `<option value="${v}" ${ui.contaFiltro === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <span class="muted" id="contaN"></span></div>
     <div class="bar">${faltam ? `<button class="btn gold" id="criarTodas">+ Criar contas para os ${faltam} membros sem conta</button>` : '<span class="muted">Todos os membros já têm conta.</span>'}
-      <span class="muted">${contas.length} contas · ${semSenha} sem senha</span>
-      <input class="inp" id="buscaConta" type="search" placeholder="Buscar nick…" style="margin-left:auto;width:200px" aria-label="Buscar conta pelo nick"></div>
+      <span class="muted">${contas.length} contas · ${semSenha} sem senha</span></div>
     <form class="form-row" id="addConta"><label>Usuário (nick)<input class="inp" name="user" required maxlength="40" autocomplete="off"></label>
       <label>Senha (vazio = gerar depois)<input class="inp" name="pw" type="password" minlength="6" autocomplete="new-password"></label>
       <label>Tipo<select class="sel" name="papel"><option value="membro">Membro</option><option value="staff">Staff</option><option value="admin">Admin</option></select></label>
@@ -615,7 +618,7 @@ const admin = {
       <label>Personagem<select class="sel" name="membroId">${membroOpts('')}</select></label>
       <button class="btn gold">+ Criar conta</button></form>
     <div class="tbl-wrap"><table id="tblContas"><thead><tr><th>Usuário</th><th>Tipo</th><th>Clã</th><th>Personagem</th><th>Cargo no jogo</th><th>Senha</th><th></th></tr></thead><tbody>
-    ${contas.map(a => `<tr data-nick="${esc(norm(a.user))}"><td><b>${esc(a.user)}</b> ${a.user === me ? '<span class="pill">você</span>' : ''}${a.senhaOk ? '' : ' <span class="pill warn">⏳ sem senha</span>'}</td>
+    ${contas.map(a => `<tr data-busca="${esc([a.user, DB.membros.find(m => m.id === a.membroId)?.nome, clanById(a.clanId)?.nome].map(norm).join(' '))}" data-filtro="${nivel(a)}${a.senhaOk ? '' : ' sem'}"><td><b>${esc(a.user)}</b> ${a.user === me ? '<span class="pill">você</span>' : ''}${a.senhaOk ? '' : ' <span class="pill warn">⏳ sem senha</span>'}</td>
       <td>${a.id === UID ? `<span class="pill lead">${NIVEIS[nivel(a)]}</span>` : `<select class="sel" data-papel="${a.id}" aria-label="Tipo de ${esc(a.user)}">${Object.entries(NIVEIS).map(([v, l]) => `<option value="${v}" ${v === nivel(a) ? 'selected' : ''}>${l}</option>`).join('')}</select>`}</td>
       <td>${papel(a) === 'admin' ? '<span class="muted">todos</span>' : clanPill(clanById(a.clanId))}</td>
       <td><select class="sel" data-ligar="${a.id}" aria-label="Personagem de ${esc(a.user)}">${membroOpts(a.membroId)}</select></td>
@@ -649,6 +652,12 @@ DB.admins.forEach(a => {
   const m = DB.membros.find(x => norm(x.nome) === norm(a.user) && (papel(a) === 'admin' || x.clanId === a.clanId));
   if (m) a.membroId = m.id;
 });
+function filtrarContas() {
+  const q = norm(ui.contaBusca), f = ui.contaFiltro, rows = [...document.querySelectorAll('#tblContas tbody tr')];
+  let n = 0;
+  rows.forEach(tr => { tr.hidden = (!!q && !tr.dataset.busca.includes(q)) || (!!f && !tr.dataset.filtro.split(' ').includes(f)); if (!tr.hidden) n++; });
+  const el = document.getElementById('contaN'); if (el) el.textContent = q || f ? `${n} de ${rows.length}` : `${rows.length} contas`;
+}
 const minhaConta = () => DB.admins.find(a => a.id === UID);
 const meuPersonagem = () => { const a = minhaConta(); return a && DB.membros.find(m => m.id === a.membroId); };
 const membroOpts = sel => '<option value="">— nenhum —</option>' + DB.clans.map(c => `<optgroup label="${esc(c.nome)}">${membrosDe(c.id).slice().sort((a, b) => a.nome.localeCompare(b.nome)).map(m => `<option value="${m.id}" ${m.id === sel ? 'selected' : ''}>${esc(m.nome)}</option>`).join('')}</optgroup>`).join('');
@@ -878,6 +887,7 @@ function render(keepFocus) {
   $('#bellN').hidden = !n; $('#bellN').textContent = n > 9 ? '9+' : n;
   $('#bell').setAttribute('aria-label', n ? `Avisos: ${n} novo(s)` : 'Avisos');
   aplicarGuerra(s);
+  filtrarContas(); // mantém a busca da tela de contas depois de cada atualização
   if (active) { const el = document.getElementById(active); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch (e) {} } }
 }
 window.addEventListener('hashchange', () => { $('#nav').classList.remove('open'); render(); window.scrollTo(0, 0); });
@@ -982,7 +992,7 @@ function registrarEnvio(m, qtd) {
 
 document.addEventListener('input', e => {
   const t = e.target;
-  if (t.id === 'buscaConta') { const q = norm(t.value); document.querySelectorAll('#tblContas tbody tr').forEach(tr => { tr.hidden = !!q && !tr.dataset.nick.includes(q); }); }
+  if (t.id === 'buscaConta') { ui.contaBusca = t.value; filtrarContas(); }
   else if (t.id === 'rkBusca') { ui.rkBusca = t.value; render(true); }
   else if (t.id === 'famaBusca') { ui.famaBusca = t.value; render(true); }
   else if (t.id === 'admBusca') { ui.admBusca = t.value; render(true); }
@@ -992,6 +1002,7 @@ document.addEventListener('change', e => {
   const t = e.target;
   if (t.id === 'ctxSel') { ui.ctx = t.value; ui.sel = t.value; ui.geral = false; render(); return; }
   if (t.id === 'admClan') { ui.admClan = t.value; render(); return; }
+  if (t.id === 'filtroConta') { ui.contaFiltro = t.value; filtrarContas(); return; }
   if (t.id === 'importar') {
     const f = t.files[0]; if (!f) return;
     f.text().then(async txt => {
