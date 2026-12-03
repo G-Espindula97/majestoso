@@ -104,7 +104,28 @@ async function emailDe(u) {
   const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(u.trim().toLowerCase()));
   return 'u' + [...new Uint8Array(b)].slice(0, 16).map(x => x.toString(16).padStart(2, '0')).join('') + '@majestoso.app';
 }
-const contaDe = r => ({ id: r.id, user: r.usuario, papel: r.papel, clanId: r.clan_id || undefined, membroId: r.membro_id || undefined });
+const contaDe = r => ({ id: r.id, user: r.usuario, papel: r.papel, clanId: r.clan_id || undefined, membroId: r.membro_id || undefined, senhaOk: r.senha_ok !== false, master: r.master === true });
+// senha para entregar a um membro: 8 letras/números fáceis de ler (sem 0/O, 1/l/I)
+function senhaNova() {
+  const abc = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789', r = crypto.getRandomValues(new Uint8Array(8));
+  return [...r].map(x => abc[x % abc.length]).join('');
+}
+// mostra a senha gerada para o admin copiar e mandar ao membro
+function mostrarSenha(user, pw) {
+  const bg = document.createElement('div'); bg.className = 'cf-bg';
+  bg.innerHTML = `<div class="cf card" role="alertdialog" aria-modal="true" aria-labelledby="pwT"><p id="pwT">Senha de <b>${esc(user)}</b>:</p>
+    <p class="pw-show">${esc(pw)}</p><p class="muted">Mande para ele junto com o usuário. Ele pode trocar depois em "Minha conta".</p>
+    <div class="cf-btns"><button class="btn" data-pw="copiar">Copiar</button><button class="btn gold" data-pw="ok">Pronto</button></div></div>`;
+  const fim = () => { bg.remove(); document.removeEventListener('keydown', tecla, true); };
+  const tecla = ev => { if (ev.key === 'Escape') { ev.stopPropagation(); fim(); } };
+  bg.addEventListener('click', async ev => {
+    ev.stopPropagation(); const b = ev.target.closest('[data-pw]');
+    if (b?.dataset.pw === 'copiar') { try { await navigator.clipboard.writeText(`Usuário: ${user}\nSenha: ${pw}\n${location.href.split('#')[0]}`); toast('Copiado'); } catch (e) { toast('Não deu para copiar; anote a senha'); } }
+    else if (b?.dataset.pw === 'ok') fim();
+  });
+  document.addEventListener('keydown', tecla, true);
+  document.body.appendChild(bg); bg.querySelector('[data-pw="copiar"]').focus();
+}
 async function baixarContas() {
   const { data, error } = await sb.from('contas').select('*');
   if (error) throw error;
@@ -152,14 +173,17 @@ function renderRemoto() {
 document.addEventListener('focusout', () => setTimeout(() => {
   if (atrasado && !document.activeElement?.closest('#view form, #view input, #view textarea')) { atrasado = false; render(); }
 }, 80));
+let tContas = null;
 function ouvir() {
   if (canal) return;
   canal = sb.channel('majestoso')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'estado' }, async p => {
       if ((p.new?.versao || 0) > VERSAO) { try { aplicarRemoto(await baixarEstado()); renderRemoto(); } catch (e) {} }
     })
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'contas' }, async () => {
-      try { await baixarContas(); renderRemoto(); } catch (e) {}
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'contas' }, () => {
+      // várias contas mudam de uma vez (ex.: criar contas para todos): baixa uma vez só
+      clearTimeout(tContas);
+      tContas = setTimeout(async () => { try { await baixarContas(); renderRemoto(); } catch (e) {} }, 600);
     })
     .subscribe();
 }
@@ -170,11 +194,15 @@ const papel = a => a.papel || 'membro';
 const contasAdmin = () => DB.admins.filter(a => papel(a) === 'admin');
 function getSess() {
   const a = UID && DB.admins.find(x => x.id === UID);
-  if (a && (papel(a) === 'admin' || clanById(a.clanId))) return { tipo: papel(a), user: a.user, clanId: a.clanId };
+  if (a && (papel(a) === 'admin' || clanById(a.clanId))) return { tipo: papel(a), user: a.user, clanId: a.clanId, master: papel(a) === 'admin' && !!a.master };
   return null;
 }
 const sess = () => getSess();
 const isAdmin = () => sess()?.tipo === 'admin';
+const isMaster = () => !!sess()?.master; // admin master: o único que mexe nas contas
+// nível da conta mostrado/escolhido na tela de contas
+const NIVEIS = { master: '⭐ Admin master', admin: '👑 Admin', staff: '🛡️ Staff', membro: '🦖 Membro' };
+const nivel = a => a.master && papel(a) === 'admin' ? 'master' : papel(a);
 async function logout() {
   try { await sb?.auth.signOut(); } catch (e) {}
   UID = null; DB.admins = [];
@@ -486,10 +514,10 @@ pages.login = () => {
 pages.admin = () => {
   if (!isAdmin()) { location.hash = '#/inicio'; return pages.inicio(); }
   const np = DB.pedidos.filter(p => p.status === 'pendente').length;
-  const tabs = [['membros', 'Membros & pontos'], ['pedidos', `Pedidos${np ? ` <span class="tab-n">${np}</span>` : ''}`], ['contas', 'Contas de acesso'], ['clas', 'Clãs & estoque'], ['cargos', 'Cargos'], ['envios', 'Envios de fama'], ['dados', 'Backup']];
+  const tabs = [['membros', 'Membros & pontos'], ['pedidos', `Pedidos${np ? ` <span class="tab-n">${np}</span>` : ''}`], ...(isMaster() ? [['contas', 'Contas de acesso']] : []), ['clas', 'Clãs & estoque'], ['cargos', 'Cargos'], ['envios', 'Envios de fama'], ['dados', 'Backup']];
   return `<div class="adm-head"><div><h1 class="h-page">Área do Admin</h1><p class="sub" style="margin:0">Logado como <b>${esc(sess().user)}</b>. Alterações são salvas automaticamente.</p></div></div>
     <div class="bar"><div class="tabs">${tabs.map(([v, l]) => `<button data-admtab="${v}" class="${ui.admTab === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
-    <div class="adm">${admin[ui.admTab]()}</div>`;
+    <div class="adm">${(ui.admTab === 'contas' && !isMaster() ? admin.membros : admin[ui.admTab])()}</div>`;
 };
 
 const cargoOpts = sel => DB.cargos.slice().sort((a, b) => a.ordem - b.ordem).map(c => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.icone || '')} ${esc(c.nome)}</option>`).join('');
@@ -569,21 +597,30 @@ const admin = {
   },
   contas() {
     const me = sess().user;
-    const contas = DB.admins.slice().sort((a, b) => (papel(a) === 'admin' ? 0 : 1) - (papel(b) === 'admin' ? 0 : 1) || a.user.localeCompare(b.user));
-    return `<div class="note">Todos entram pela mesma tela de login. A conta define o acesso: <b>Admin</b> vê e edita tudo (inclusive a fama); <b>Membro</b> vê só o próprio clã.
-      Não existe "esqueci a senha": se alguém esquecer, um admin troca a senha aqui.</div>
-    <form class="form-row" id="addConta"><label>Usuário<input class="inp" name="user" required maxlength="40" autocomplete="off"></label>
-      <label>Senha (mín. 6)<input class="inp" name="pw" type="password" required minlength="6" autocomplete="new-password"></label>
-      <label>Tipo<select class="sel" name="papel"><option value="membro">Membro</option><option value="admin">Admin</option></select></label>
+    const ord = Object.keys(NIVEIS);
+    const contas = DB.admins.slice().sort((a, b) => ord.indexOf(nivel(a)) - ord.indexOf(nivel(b)) || a.user.localeCompare(b.user));
+    const comConta = new Set(DB.admins.map(a => a.membroId).filter(Boolean));
+    const faltam = DB.membros.filter(m => !comConta.has(m.id)).length;
+    const semSenha = contas.filter(a => !a.senhaOk).length;
+    return `<div class="note">Cada membro tem uma conta e o <b>usuário é o nick</b> dele. O <b>Tipo</b> define o acesso: <b>Admin master</b> (só ele vê esta tela), <b>Admin</b> vê e edita tudo (inclusive a fama), <b>Staff</b> e <b>Membro</b> veem só o próprio clã. O <b>Cargo no jogo</b> é o do personagem ligado.
+      Contas marcadas <b>⏳ sem senha</b> ainda não podem entrar: clique em <b>🎲 Gerar senha</b> e mande a senha para o membro.
+      Não existe "esqueci a senha": se alguém esquecer, gere outra aqui.</div>
+    <div class="bar">${faltam ? `<button class="btn gold" id="criarTodas">+ Criar contas para os ${faltam} membros sem conta</button>` : '<span class="muted">Todos os membros já têm conta.</span>'}
+      <span class="muted">${contas.length} contas · ${semSenha} sem senha</span>
+      <input class="inp" id="buscaConta" type="search" placeholder="Buscar nick…" style="margin-left:auto;width:200px" aria-label="Buscar conta pelo nick"></div>
+    <form class="form-row" id="addConta"><label>Usuário (nick)<input class="inp" name="user" required maxlength="40" autocomplete="off"></label>
+      <label>Senha (vazio = gerar depois)<input class="inp" name="pw" type="password" minlength="6" autocomplete="new-password"></label>
+      <label>Tipo<select class="sel" name="papel"><option value="membro">Membro</option><option value="staff">Staff</option><option value="admin">Admin</option></select></label>
       <label>Clã (para membro)<select class="sel" name="clanId">${clanOpts(ui.ctx)}</select></label>
       <label>Personagem<select class="sel" name="membroId">${membroOpts('')}</select></label>
       <button class="btn gold">+ Criar conta</button></form>
-    <div class="tbl-wrap"><table><thead><tr><th>Usuário</th><th>Tipo</th><th>Clã</th><th>Personagem</th><th>Trocar senha</th><th></th></tr></thead><tbody>
-    ${contas.map(a => `<tr><td><b>${esc(a.user)}</b> ${a.user === me ? '<span class="pill">você</span>' : ''}</td>
-      <td><span class="pill ${papel(a) === 'admin' ? 'lead' : ''}">${papel(a) === 'admin' ? '👑 Admin' : '🦖 Membro'}</span></td>
+    <div class="tbl-wrap"><table id="tblContas"><thead><tr><th>Usuário</th><th>Tipo</th><th>Clã</th><th>Personagem</th><th>Cargo no jogo</th><th>Senha</th><th></th></tr></thead><tbody>
+    ${contas.map(a => `<tr data-nick="${esc(norm(a.user))}"><td><b>${esc(a.user)}</b> ${a.user === me ? '<span class="pill">você</span>' : ''}${a.senhaOk ? '' : ' <span class="pill warn">⏳ sem senha</span>'}</td>
+      <td>${a.id === UID ? `<span class="pill lead">${NIVEIS[nivel(a)]}</span>` : `<select class="sel" data-papel="${a.id}" aria-label="Tipo de ${esc(a.user)}">${Object.entries(NIVEIS).map(([v, l]) => `<option value="${v}" ${v === nivel(a) ? 'selected' : ''}>${l}</option>`).join('')}</select>`}</td>
       <td>${papel(a) === 'admin' ? '<span class="muted">todos</span>' : clanPill(clanById(a.clanId))}</td>
       <td><select class="sel" data-ligar="${a.id}" aria-label="Personagem de ${esc(a.user)}">${membroOpts(a.membroId)}</select></td>
-      <td><form class="pw-form" data-novasenha="${a.id}"><input class="inp" name="pw" type="password" minlength="6" required placeholder="Nova senha" autocomplete="new-password" style="width:140px"><button class="btn sm gold">Trocar</button></form></td>
+      <td>${(m => m ? `<select class="sel" data-cargo="${m.id}" aria-label="Cargo de ${esc(m.nome)} no jogo">${cargoOpts(m.cargoId)}</select>` : '<span class="muted">ligue um personagem</span>')(DB.membros.find(m => m.id === a.membroId))}</td>
+      <td><form class="pw-form" data-novasenha="${a.id}">${a.id !== UID ? `<button class="btn sm gold" type="button" data-gerar="${a.id}">🎲 Gerar senha</button>` : ''}<input class="inp" name="pw" type="password" minlength="6" required placeholder="ou digite uma" autocomplete="new-password" style="width:120px"><button class="btn sm">Trocar</button></form></td>
       <td style="text-align:right">${a.user !== me ? `<button class="btn sm red" data-deladmin="${a.id}">Remover</button>` : ''}</td></tr>`).join('')}
     </tbody></table></div>`;
   },
@@ -897,12 +934,26 @@ document.addEventListener('click', async e => {
     if (!await confirmar('Remover este aviso?')) return;
     DB.avisos = DB.avisos.filter(a => a.id !== d.delaviso); save('Aviso removido'); render();
   }
-  else if (d.deladmin && isAdmin()) {
+  else if (d.deladmin && isMaster()) {
     const a = DB.admins.find(x => x.id === d.deladmin); if (!a) return;
     if (!await confirmar(`Remover a conta "${a.user}"?`)) return;
     const { error } = await sb.rpc('admin_remover', { alvo: a.id });
     if (error) return toast('Não deu para remover: ' + error.message);
     await baixarContas(); toast('Conta removida'); render();
+  }
+  else if (d.gerar && isMaster()) {
+    const a = DB.admins.find(x => x.id === d.gerar); if (!a) return;
+    if (a.senhaOk && !await confirmar(`${a.user} já tem senha. Gerar uma nova? A antiga deixa de funcionar.`, 'Gerar nova')) return;
+    const pw = senhaNova();
+    const { error } = await sb.rpc('admin_senha', { alvo: a.id, nova: pw });
+    if (error) return toast('Não deu para gerar: ' + error.message);
+    a.senhaOk = true; render(); mostrarSenha(a.user, pw);
+  }
+  else if (t.id === 'criarTodas' && isMaster()) {
+    t.disabled = true; toast('Criando contas…');
+    const { data, error } = await sb.rpc('admin_criar_faltantes');
+    if (error) { t.disabled = false; return toast('Não deu para criar: ' + error.message); }
+    await baixarContas(); toast(`${data} contas criadas`); render();
   }
   else if (d.enviar && isAdmin()) {
     const m = DB.membros.find(x => x.id === d.enviar);
@@ -931,7 +982,8 @@ function registrarEnvio(m, qtd) {
 
 document.addEventListener('input', e => {
   const t = e.target;
-  if (t.id === 'rkBusca') { ui.rkBusca = t.value; render(true); }
+  if (t.id === 'buscaConta') { const q = norm(t.value); document.querySelectorAll('#tblContas tbody tr').forEach(tr => { tr.hidden = !!q && !tr.dataset.nick.includes(q); }); }
+  else if (t.id === 'rkBusca') { ui.rkBusca = t.value; render(true); }
   else if (t.id === 'famaBusca') { ui.famaBusca = t.value; render(true); }
   else if (t.id === 'admBusca') { ui.admBusca = t.value; render(true); }
 });
@@ -950,11 +1002,31 @@ document.addEventListener('change', e => {
     }).catch(() => toast('Arquivo de backup inválido'));
     return;
   }
-  if (t.dataset.ligar && isAdmin()) {
+  if (t.dataset.papel && isMaster()) {
+    const a = DB.admins.find(x => x.id === t.dataset.papel); if (!a || a.id === UID) return;
+    const v = t.value, m = DB.membros.find(x => x.id === a.membroId);
+    const up = v === 'master' || v === 'admin' ? { papel: 'admin', master: v === 'master', clan_id: null }
+      : { papel: v, master: false, clan_id: m?.clanId || a.clanId || null };
+    if (!up.clan_id && up.papel !== 'admin') { toast('Ligue um personagem antes: o clã vem dele'); return render(); }
+    (v === 'master' ? confirmar(`Dar admin master a ${a.user}? Ele vai poder ver e mexer em todas as contas, inclusive gerar senhas.`, 'Dar master') : Promise.resolve(true)).then(ok => {
+      if (!ok) return render();
+      sb.from('contas').update(up).eq('id', a.id).then(async ({ error }) => {
+        if (error) return toast('Não deu para salvar: ' + error.message);
+        await baixarContas(); toast(`${a.user} agora é ${NIVEIS[v].replace(/^\S+ /, '')}`); render();
+      });
+    });
+    return;
+  }
+  if (t.dataset.cargo && isMaster()) {
+    const m = DB.membros.find(x => x.id === t.dataset.cargo); if (!m) return;
+    m.cargoId = t.value; save(`Cargo de ${m.nome} atualizado`); render();
+    return;
+  }
+  if (t.dataset.ligar && isMaster()) {
     const a = DB.admins.find(x => x.id === t.dataset.ligar), m = DB.membros.find(x => x.id === t.value);
     if (!a) return;
     const up = { membro_id: m ? m.id : null };
-    if (m && papel(a) === 'membro') up.clan_id = m.clanId;
+    if (m && papel(a) !== 'admin') up.clan_id = m.clanId;
     sb.from('contas').update(up).eq('id', a.id).then(async ({ error }) => {
       if (error) return toast('Não deu para salvar: ' + error.message);
       await baixarContas(); toast(m ? `${a.user} ligado a ${m.nome}` : 'Personagem desligado'); render();
@@ -1023,13 +1095,15 @@ document.addEventListener('submit', async e => {
   }
   if (f.id === 'meFama' && meu) { meu.fama = num(fd.fama); save('Fama atualizada'); render(); return; }
   if (f.id === 'meGab' && meu) { meu.gabinete = gabOf(fd.gabinete) ? fd.gabinete : ''; save('Gabinete atualizado'); render(); return; }
-  if (!isAdmin()) return;
   if (f.dataset.novasenha) {
-    const a = DB.admins.find(x => x.id === f.dataset.novasenha); if (!a) return;
+    const a = DB.admins.find(x => x.id === f.dataset.novasenha); if (!a || (a.id !== UID && !isMaster())) return;
     const { error } = a.id === UID ? await sb.auth.updateUser({ password: fd.pw }) : await sb.rpc('admin_senha', { alvo: a.id, nova: fd.pw });
     if (error) return toast('Não deu para trocar: ' + error.message);
     toast(`Senha de ${a.user} trocada`); render();
-  } else if (f.id === 'addMembro') {
+    return;
+  }
+  if (!isAdmin()) return;
+  if (f.id === 'addMembro') {
     DB.membros.push({ id: uid(), nome: fd.nome.trim(), clanId: fd.clanId, cargoId: fd.cargoId, level: num(fd.level), ataque: 0, defesa: 0, conflito: 0, fama: 0 });
     save('Membro adicionado'); render();
   } else if (f.id === 'addCargo') {
@@ -1055,17 +1129,24 @@ document.addEventListener('submit', async e => {
     DB.avisos.push({ id: uid(), tipo: 'guerra', titulo: contra ? `⚔️ GUERRA contra ${contra}!` : '⚔️ ESTAMOS EM GUERRA!', texto: 'Modo guerra ativado. Todos online e atentos aos avisos.',
       quando: Date.now(), clanId: '*', criado: Date.now(), por: sess().user });
     save('⚔️ Modo guerra ativado'); render();
-  } else if (f.id === 'addConta') {
+  } else if (f.id === 'addConta' && isMaster()) {
     const user = fd.user.trim();
     if (DB.admins.some(a => a.user.toLowerCase() === user.toLowerCase())) return toast('Esse usuário já existe');
-    const pap = fd.papel === 'admin' ? 'admin' : 'membro';
+    const pap = ['admin', 'staff'].includes(fd.papel) ? fd.papel : 'membro';
     // personagem: o escolhido, ou o de mesmo nick
     const pm = DB.membros.find(m => m.id === fd.membroId) || DB.membros.find(m => norm(m.nome) === norm(user) && (pap === 'admin' || m.clanId === fd.clanId));
+    const clan = pap === 'admin' ? null : (pm?.clanId || fd.clanId);
     toast('Criando conta…');
+    if (!fd.pw) { // sem senha: cria já, e a senha é gerada depois em "Gerar senha"
+      const { data: novo, error } = await sb.rpc('admin_criar_conta', { nome: user, pap, clan, membro: pm?.id || null });
+      if (error) return toast('Não deu para criar: ' + error.message);
+      if (pap === 'staff') await sb.from('contas').update({ papel: 'staff' }).eq('id', novo);
+      await baixarContas(); toast(`Conta de ${pap} criada (sem senha ainda)`); render(); return;
+    }
     const { data, error } = await sbAvulso().auth.signUp({ email: await emailDe(user), password: fd.pw });
     if (error || !data.user) return toast('Não deu para criar: ' + (error?.message || 'erro desconhecido'));
     const { error: e2 } = await sb.from('contas').insert({ id: data.user.id, usuario: user, papel: pap,
-      clan_id: pap === 'membro' ? (pm?.clanId || fd.clanId) : null, membro_id: pm?.id || null });
+      clan_id: clan, membro_id: pm?.id || null });
     if (e2) return toast('Não deu para criar: ' + e2.message);
     await baixarContas(); toast(`Conta de ${pap} criada`); render();
   }
