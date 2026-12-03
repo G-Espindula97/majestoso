@@ -15,7 +15,11 @@
 html{scroll-behavior:smooth}
 body{margin:0;background:var(--bg);color:var(--text);font:500 16px/1.5 var(--ui);min-height:100vh;display:flex;flex-direction:column;overflow-x:hidden}
 a{color:var(--gold-hi)}
-button,input,select{font:inherit;color:inherit}
+button,input,select,textarea{font:inherit;color:inherit}
+:root{color-scheme:dark} /* calendário, relógio, listas e barras de rolagem nativas no tema escuro */
+select option,select optgroup{background:#0e0a08;color:var(--text)}
+.inp::placeholder,textarea::placeholder{color:var(--muted);opacity:1}
+input:-webkit-autofill,input:-webkit-autofill:focus{-webkit-text-fill-color:var(--text);-webkit-box-shadow:0 0 0 1000px #0e0a08 inset;caret-color:var(--text)}
 :focus-visible{outline:2px solid var(--gold-hi);outline-offset:2px}
 
 /* tempestade de fundo */
