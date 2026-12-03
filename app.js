@@ -75,24 +75,6 @@ const gabIcon = g => {
 const gabPill = nome => { const g = gabOf(nome); return g ? `<span class="gab gab-${g.faixa}" title="Gabinete: ${esc(g.nome)} · ${FAIXA[g.faixa].nome} nível ${g.nivel}">${gabIcon(g)}${esc(g.nome)}</span>` : '<span class="muted">—</span>'; };
 const gabOpts = sel => `<option value="">— sem gabinete —</option>` + ['rua', 'distrito', 'cidade'].map(f => `<optgroup label="${FAIXA[f].nome}">${GAB.filter(g => g.faixa === f).map(g => `<option ${g.nome === sel ? 'selected' : ''}>${esc(g.nome)}</option>`).join('')}</optgroup>`).join('');
 
-// aplica os gabinetes coletados no jogo a quem ainda não tem (não sobrescreve edição manual)
-(function migrarGabinetes() {
-  const G = window.GABINETES || {};
-  let mud = false;
-  const fix = { x5rmadara: 'xSr.Madara' };
-  DB.membros.forEach(m => {
-    if (fix[norm(m.nome)]) { m.nome = fix[norm(m.nome)]; mud = true; }
-    if (!m.gabinete && G[norm(m.nome)]) { m.gabinete = G[norm(m.nome)]; mud = true; }
-  });
-  // BalaXonG saiu do clã I; Specter Ghost entrou (conferido no jogo: 62/80)
-  const c1 = DB.clans[0]?.id;
-  const bala = DB.membros.find(m => norm(m.nome) === 'balaxong' && m.clanId === c1);
-  if (bala && !bala.ataque && !bala.defesa && !bala.conflito && !bala.fama) { DB.membros.splice(DB.membros.indexOf(bala), 1); mud = true; }
-  if (c1 && !DB.membros.some(m => norm(m.nome) === 'specterghost')) {
-    DB.membros.push({ id: uid(), nome: 'Specter Ghost', clanId: c1, level: 55, cargoId: 'memb', gabinete: G.specterghost || '', ataque: 0, defesa: 0, conflito: 0, fama: 0 }); mud = true;
-  }
-  if (mud) try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) {}
-})();
 
 /* ---------- nuvem (Supabase): dados e contas compartilhados ---------- */
 const CFG = window.MAJ_NUVEM || {};

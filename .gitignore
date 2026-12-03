@@ -4,3 +4,7 @@
 *.tsv
 *.bak
 serve.js
+# parte privada: fica no repositório privado majestoso-banco
+supabase.sql
+roster.js
+gabinetes.js
