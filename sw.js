@@ -2,8 +2,8 @@
    - deixa o site instalável como app
    - guarda uma cópia das telas para abrir mesmo com internet ruim (sempre tenta a rede primeiro)
    - recebe as notificações (push) e abre o site no lugar certo ao tocar */
-const CACHE = 'majestoso-v1';
-const BASE = ['./', 'index.html', 'styles.css', 'app.js', 'config.js', 'logo.svg', 'manifest.webmanifest', 'icons/i192.png', 'icons/i512.png'];
+const CACHE = 'majestoso-v2';
+const BASE = ['./', 'index.html', 'styles.css', 'app.js', 'up.js', 'config.js', 'logo.svg', 'manifest.webmanifest', 'icons/i192.png', 'icons/i512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(BASE)).catch(() => {}).then(() => self.skipWaiting()));

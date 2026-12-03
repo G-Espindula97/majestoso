@@ -795,6 +795,8 @@ function eventoItem(e) {
     ${isAdmin() ? `<button class="btn sm red" data-delevento="${e.id}" title="Remover evento">✕</button>` : ''}
   </article>`;
 }
+pages.up = () => upPagina();
+
 pages.calendario = () => {
   const hoje = new Date();
   if (!ui.calMes) ui.calMes = new Date(hoje.getFullYear(), hoje.getMonth(), 1).getTime();
