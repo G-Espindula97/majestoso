@@ -523,3 +523,9 @@ main.wide{max-width:none;padding-left:clamp(16px,2vw,32px);padding-right:clamp(1
 .me-col label.me-pref{flex-direction:row;align-items:center;gap:8px;font-weight:600;color:var(--text);cursor:pointer}
 .me-pref small{font-weight:400;color:var(--muted)}
 .me-pref input{width:18px;height:18px;accent-color:var(--gold)}
+/* filtro de clã de cada tela */
+.filtro-bar{margin:0 0 14px}
+.filtro-cla button[disabled]{opacity:.45;cursor:not-allowed}
+.cla-mini{font-size:12px;font-weight:600;color:var(--muted)}
+.cla-mini span{display:inline-flex;align-items:center;gap:6px}
+.cla-mini .dot{background:var(--c)}

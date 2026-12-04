@@ -203,19 +203,34 @@ async function logout() {
   if (canal) { try { sb.removeChannel(canal); } catch (e) {} canal = null; }
   location.hash = '#/inicio'; render();
 }
-// clã que a pessoa pode ver: membro = o seu; admin = o selecionado
-function ctxClan() {
-  const s = sess(); if (!s) return null;
-  if (s.tipo !== 'admin') return clanById(s.clanId);
-  return clanById(ui.ctx) || DB.clans[0];
-}
 const podeVer = clanId => isAdmin() || sess()?.clanId === clanId;
+// filtro de clã das telas ('*' = os 3 clãs): admin começa nos 3; membro, no próprio clã
+const podeFiltrar = id => id === '*' || (!!clanById(id) && podeVer(id));
+function filtro() {
+  const s = sess(); if (!s) return null;
+  const quem = s.tipo + ':' + (s.clanId || '') + ':' + (s.user || '');
+  if (ui.filtroDe !== quem || !podeFiltrar(ui.filtro)) { ui.filtroDe = quem; ui.filtro = s.tipo === 'admin' || !clanById(s.clanId) ? '*' : s.clanId; }
+  return ui.filtro;
+}
+// "clã" que junta os 3 (usado quando o filtro está em 3 clãs)
+const aliancaClan = () => ({ id: '*', nome: 'Aliança MAJESTOSO', tag: 'I · II · III', cor: '#d4a640',
+  fama: DB.clans.reduce((a, c) => a + (+c.fama || 0), 0) });
+function ctxClan() {
+  const f = filtro(); if (f === null) return null;
+  return f === '*' ? aliancaClan() : clanById(f);
+}
+function filtroBar() {
+  const f = filtro();
+  const ops = [['*', '🌐 3 clãs', 'Os três clãs juntos']].concat(DB.clans.map(c => [c.id, 'Clã ' + c.tag, c.nome]));
+  return `<div class="tabs filtro-cla" role="group" aria-label="Filtrar por clã">${ops.map(([id, l, t]) => { const ok = podeFiltrar(id), on = id === f;
+    return `<button data-filtro="${esc(id)}" class="${on ? 'on' : ''}" aria-pressed="${on}" title="${esc(ok ? t : t + ' · somente membros deste clã')}" ${ok ? '' : 'disabled'}>${ok ? '' : '🔒 '}${esc(l)}</button>`; }).join('')}</div>`;
+}
 
 /* ---------- regras ---------- */
 const clanById = id => DB.clans.find(c => c.id === id);
 const cargoById = id => DB.cargos.find(c => c.id === id);
 const total = m => (+m.ataque || 0) + (+m.defesa || 0) + (+m.conflito || 0);
-const membrosDe = clanId => DB.membros.filter(m => m.clanId === clanId);
+const membrosDe = clanId => clanId === '*' ? [...DB.membros] : DB.membros.filter(m => m.clanId === clanId);
 const escada = () => DB.cargos.filter(c => !c.lideranca).sort((a, b) => a.fama - b.fama || a.ordem - b.ordem);
 function proximoCargo(m) {
   const c = cargoById(m.cargoId);
@@ -237,6 +252,10 @@ const lider = c => { const ms = membrosDe(c.id); return ms.find(m => m.cargoId =
 /* Plano de fama: o clã cobre até X% do que falta (limitado ao estoque),
    priorizando quem está mais perto de subir. O resto o membro precisa conseguir. */
 function planoFama(clan) {
+  if (clan.id === '*') { // 3 clãs: cada clã com o seu estoque e a sua ajuda
+    const ps = DB.clans.map(planoFama), soma = k => ps.reduce((a, p) => a + p[k], 0);
+    return { linhas: ps.flatMap(p => p.linhas), falta: soma('falta'), envio: soma('envio'), precisa: soma('precisa'), sobra: soma('sobra') };
+  }
   const pct = Math.min(100, Math.max(0, +clan.ajuda || 0)) / 100;
   const linhas = membrosDe(clan.id).map(m => {
     const p = proximoCargo(m);
@@ -278,7 +297,7 @@ const cargoPill = c => c ? `<span class="pill ${c.lideranca ? 'lead' : ''}">${es
 const medal = i => ['🥇', '🥈', '🥉'][i] || '';
 // posição no ranking: a aliança não usa o 13, ele aparece como 12+1 (depois segue 14, 15…)
 const posTxt = n => n === 13 ? '12+1' : String(n);
-const ui = { ctx: DB.clans[0]?.id, sel: null, rkSort: 'total', rkBusca: '', geral: false, famaBusca: '', admTab: 'membros', admClan: DB.clans[0]?.id || '', admBusca: '', avTipo: '*', contaBusca: '', contaFiltro: '' };
+const ui = { filtro: null, filtroDe: null, rkSort: 'total', rkBusca: '', famaBusca: '', admTab: 'membros', admClan: DB.clans[0]?.id || '', admBusca: '', avTipo: '*', contaBusca: '', contaFiltro: '' };
 
 function podium(list, key, label) {
   const top = list.slice(0, 3);
@@ -300,6 +319,7 @@ pages.inicio = () => {
   const t = somaClan(c);
   const ms = membrosDe(c.id);
   const pos = clasRank('total').findIndex(r => r.c.id === c.id);
+  const todos = c.id === '*', doC = todos ? 'da aliança' : 'do clã';
   const L = lider(c);
   const top = (k) => [...ms].sort((a, b) => val(b, k) - val(a, k))[0];
   const dest = [['ataque', 'Maior atacante', '⚔️', 'atk'], ['defesa', 'Muralha do clã', '🛡️', 'def'], ['conflito', 'Rei do conflito', '🌋', 'cfl']]
@@ -313,6 +333,7 @@ pages.inicio = () => {
 
   const pend = isAdmin() ? DB.pedidos.filter(p => p.status === 'pendente').length : 0;
   return `
+  <div class="bar filtro-bar">${filtroBar()}</div>
   ${pend ? `<button class="novos" data-admtab="pedidos"><span class="novos-ic">✍️</span><span><b>${pend} ${pend > 1 ? 'pedidos' : 'pedido'} de troca de nick</b><small>Aguardando aprovação de um admin</small></span><span class="novos-go">Ver →</span></button>` : ''}
   ${(() => { const nv = naoLidos(); return nv.length ? `<a class="novos" href="#/avisos">
     <span class="novos-ic">🔔</span><span><b>${nv.length} ${nv.length > 1 ? 'novos avisos' : 'novo aviso'}</b>
@@ -320,21 +341,21 @@ pages.inicio = () => {
   <section class="hero hero-clan" style="--c:${esc(c.cor)}">
     ${emblem(c, 'hero-emb')}
     <div class="hero-txt">
-      <div class="tag">Aliança MAJESTOSO · Clã ${esc(c.tag)}</div>
+      <div class="tag">${todos ? 'Os três clãs · I · II · III' : 'Aliança MAJESTOSO · Clã ' + esc(c.tag)}</div>
       <h1 class="hero-clan-name">${esc(c.nome)}</h1>
       <div class="hero-meta">
-        <span>👑 Líder: <b>${esc(L?.nome || '—')}</b></span>
+        ${todos ? `<span>👑 Líderes: <b>${DB.clans.map(x => esc(lider(x)?.nome || '—')).join(' · ')}</b></span>` : `<span>👑 Líder: <b>${esc(L?.nome || '—')}</b></span>`}
         <span>🦖 <b>${t.n}</b> membros</span>
         <span>⭐ Level médio <b>${t.level.toFixed(1).replace('.', ',')}</b></span>
-        ${t.total ? `<span>🏆 <b>${posTxt(pos + 1)}º</b> entre os clãs</span>` : ''}
+        ${t.total && !todos ? `<span>🏆 <b>${posTxt(pos + 1)}º</b> entre os clãs</span>` : ''}
       </div>
     </div>
   </section>
 
   <div class="stats">
-    <div class="stat"><div class="k">Ataque do clã</div><div class="v atk">${fmt(t.ataque)}</div></div>
-    <div class="stat"><div class="k">Defesa do clã</div><div class="v def">${fmt(t.defesa)}</div></div>
-    <div class="stat"><div class="k">Conflito do clã</div><div class="v cfl">${fmt(t.conflito)}</div></div>
+    <div class="stat"><div class="k">Ataque ${doC}</div><div class="v atk">${fmt(t.ataque)}</div></div>
+    <div class="stat"><div class="k">Defesa ${doC}</div><div class="v def">${fmt(t.defesa)}</div></div>
+    <div class="stat"><div class="k">Conflito ${doC}</div><div class="v cfl">${fmt(t.conflito)}</div></div>
     <div class="stat big"><div class="k">Poder total</div><div class="v">${fmt(t.total)}</div></div>
   </div>
 
@@ -348,11 +369,11 @@ pages.inicio = () => {
   <div class="eventos">${ev.map(eventoItem).join('') || '<div class="note">Nenhum evento marcado.</div>'}</div>
   <div style="text-align:center;margin-top:10px"><a class="btn" href="#/calendario">Abrir calendário →</a></div>`; })()}
 
-  <h2 class="h-sec">Destaques do clã</h2>
+  <h2 class="h-sec">Destaques ${doC}</h2>
   <div class="hls">${dest}</div>
 
-  <h2 class="h-sec">Top 3 do clã</h2>
-  ${podium(ranking, 'total', m => cargoById(m.cargoId)?.nome || '') || '<div class="note">Nenhuma pontuação de batalha registrada ainda.</div>'}
+  <h2 class="h-sec">Top 3 ${doC}</h2>
+  ${podium(ranking, 'total', m => todos ? (clanById(m.clanId)?.nome || '') : (cargoById(m.cargoId)?.nome || '')) || '<div class="note">Nenhuma pontuação de batalha registrada ainda.</div>'}
   <div style="text-align:center;margin-top:-6px"><a class="btn" href="#/clas">Ver ranking completo →</a></div>
 
   <div class="${isAdmin() ? 'two' : 'one'}">
@@ -363,7 +384,7 @@ pages.inicio = () => {
       <a class="lnk" href="#/lideranca">Ver liderança →</a>
     </section>
     ${isAdmin() ? `<section class="card">
-      <h3 class="h-card">Fama do clã <span class="pill lead">liderança</span></h3>
+      <h3 class="h-card">Fama ${todos ? 'dos clãs' : 'do clã'} <span class="pill lead">liderança</span></h3>
       <div class="fama-box">
         <div><span>Estoque</span><b>${fmt(c.fama)}</b></div>
         <div><span>Comprometido</span><b style="color:var(--ok)">${fmt(plano.envio)}</b></div>
@@ -401,12 +422,11 @@ function comparativo() {
 /* Clãs & Ranking: 3 cartões clicáveis; o clã escolhido mostra seu ranking */
 pages.clas = () => {
   const k = ui.rkSort;
-  const own = ctxClan();
-  if (!ui.sel || !podeVer(ui.sel)) ui.sel = own.id;
-  const sel = clanById(ui.sel);
+  const f = filtro(), geral = f === '*';
+  const sel = geral ? aliancaClan() : clanById(f);
   const rank = clasRank(k);
   const cards = rank.map((r, i) => {
-    const ok = podeVer(r.c.id), on = !ui.geral && r.c.id === sel.id;
+    const ok = podeVer(r.c.id), on = r.c.id === f;
     return `<button class="ccard ${on ? 'on' : ''} ${ok ? '' : 'locked'}" data-selclan="${r.c.id}" style="--c:${esc(r.c.cor)}" aria-pressed="${on}" ${ok ? '' : 'aria-disabled="true"'}>
       <span class="ccard-pos">${r[k] ? (medal(i) || posTxt(i + 1) + 'º') : posTxt(i + 1) + 'º'}</span>
       ${emblem(r.c)}
@@ -419,40 +439,48 @@ pages.clas = () => {
 
   const sortTabs = `<div class="tabs">${Object.entries(SCORE).map(([v, l]) => `<button data-sort="${v}" class="${v === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   const th = (key, l) => `<th class="n ${k === key ? 's' : ''}">${l}</th>`;
-  let list = ui.geral ? [...DB.membros] : membrosDe(sel.id);
+  let list = membrosDe(sel.id);
   list.sort((a, b) => val(b, k) - val(a, k) || a.nome.localeCompare(b.nome));
   const pos = new Map(list.map((m, i) => [m.id, i]));
   const q = norm(ui.rkBusca);
   const shown = q ? list.filter(m => norm(m.nome).includes(q)) : list;
-  const titulo = ui.geral ? 'Ranking geral · 3 clãs' : 'Ranking · ' + esc(sel.nome);
+  const titulo = geral ? 'Ranking geral · 3 clãs' : 'Ranking · ' + esc(sel.nome);
 
   return `<h1 class="h-page">Clãs & Ranking</h1>
-    <p class="sub">A disputa entre os três clãs da aliança. ${isAdmin() ? 'Clique em um clã para ver o ranking dos membros.' : 'Clique no seu clã para ver o ranking dos membros.'}</p>
-    <div class="bar">${sortTabs}${isAdmin() ? `<button class="btn ${ui.geral ? 'gold' : ''}" id="geral">🌐 Ranking geral (3 clãs)</button>` : ''}</div>
+    <p class="sub">A disputa entre os três clãs da aliança. Filtre pelos 3 clãs juntos ou por um clã.</p>
+    <div class="bar filtro-bar">${filtroBar()}${sortTabs}</div>
     <div class="ccards">${cards}</div>
-    <section class="rk-panel" id="rkPanel" style="--c:${esc(ui.geral ? '#d4a640' : sel.cor)}">
+    <section class="rk-panel" id="rkPanel" style="--c:${esc(geral ? '#d4a640' : sel.cor)}">
       <div class="rk-head"><h2 class="h-sec" style="margin:0">${titulo}</h2>
         <input class="inp search" id="rkBusca" placeholder="Buscar membro…" value="${esc(ui.rkBusca)}"></div>
-      ${podium(list, k, m => ui.geral ? (clanById(m.clanId)?.nome || '') : (cargoById(m.cargoId)?.nome || ''))}
-      <div class="tbl-wrap"><table><thead><tr><th>#</th><th>Membro</th>${ui.geral ? '<th>Clã</th>' : ''}<th>Cargo</th><th>Gabinete</th><th class="n">Lv</th>${th('ataque', 'Ataque')}${th('defesa', 'Defesa')}${th('conflito', 'Conflito')}${th('total', 'Total')}</tr></thead><tbody>
-      ${shown.map(m => { const i = pos.get(m.id); return `<tr class="top${i + 1}"><td class="pos">${val(m, k) ? (medal(i) || posTxt(i + 1)) : posTxt(i + 1)}</td><td><b>${esc(m.nome)}</b></td>${ui.geral ? `<td>${clanPill(clanById(m.clanId))}</td>` : ''}<td>${cargoPill(cargoById(m.cargoId))}</td><td>${gabPill(m.gabinete)}</td><td class="n">${m.level || '—'}</td><td class="n atk">${fmt(m.ataque)}</td><td class="n def">${fmt(m.defesa)}</td><td class="n cfl">${fmt(m.conflito)}</td><td class="n tot">${fmt(total(m))}</td></tr>`; }).join('') || '<tr><td colspan="10" class="empty">Nenhum membro encontrado.</td></tr>'}
+      ${podium(list, k, m => geral ? (clanById(m.clanId)?.nome || '') : (cargoById(m.cargoId)?.nome || ''))}
+      <div class="tbl-wrap"><table><thead><tr><th>#</th><th>Membro</th>${geral ? '<th>Clã</th>' : ''}<th>Cargo</th><th>Gabinete</th><th class="n">Lv</th>${th('ataque', 'Ataque')}${th('defesa', 'Defesa')}${th('conflito', 'Conflito')}${th('total', 'Total')}</tr></thead><tbody>
+      ${shown.map(m => { const i = pos.get(m.id); return `<tr class="top${i + 1}"><td class="pos">${val(m, k) ? (medal(i) || posTxt(i + 1)) : posTxt(i + 1)}</td><td><b>${esc(m.nome)}</b></td>${geral ? `<td>${clanPill(clanById(m.clanId))}</td>` : ''}<td>${cargoPill(cargoById(m.cargoId))}</td><td>${gabPill(m.gabinete)}</td><td class="n">${m.level || '—'}</td><td class="n atk">${fmt(m.ataque)}</td><td class="n def">${fmt(m.defesa)}</td><td class="n cfl">${fmt(m.conflito)}</td><td class="n tot">${fmt(total(m))}</td></tr>`; }).join('') || '<tr><td colspan="10" class="empty">Nenhum membro encontrado.</td></tr>'}
       </tbody></table></div>
     </section>`;
 };
 
 pages.lideranca = () => {
   const c = ctxClan();
+  if (c.id === '*') return `<h1 class="h-page">Liderança</h1>
+    <p class="sub">Quem comanda os três clãs da aliança.</p>
+    <div class="bar filtro-bar">${filtroBar()}</div>
+    ${DB.clans.map(x => `<h2 class="h-sec" style="color:${esc(x.cor)}">${esc(x.nome)}</h2>${blocoLideranca(x)}`).join('')}`;
+  return `<h1 class="h-page">Liderança</h1>
+    <p class="sub">Quem comanda o clã <b style="color:${esc(c.cor)}">${esc(c.nome)}</b>.</p>
+    <div class="bar filtro-bar">${filtroBar()}</div>
+    ${blocoLideranca(c)}`;
+};
+function blocoLideranca(c) {
   const ls = membrosDe(c.id).filter(m => cargoById(m.cargoId)?.lideranca)
     .sort((a, b) => cargoById(a.cargoId).ordem - cargoById(b.cargoId).ordem || a.nome.localeCompare(b.nome));
   const grupos = DB.cargos.filter(x => x.lideranca).sort((a, b) => a.ordem - b.ordem)
     .map(cg => ({ cg, ms: ls.filter(m => m.cargoId === cg.id) })).filter(g => g.ms.length);
-  return `<h1 class="h-page">Liderança</h1>
-    <p class="sub">Quem comanda o clã <b style="color:${esc(c.cor)}">${esc(c.nome)}</b>.</p>
-    ${grupos.length ? `<div class="grid3">${grupos.map(g => `<article class="card clan" style="--c:${esc(c.cor)}">
+  return `${grupos.length ? `<div class="grid3">${grupos.map(g => `<article class="card clan" style="--c:${esc(c.cor)}">
       <div class="clan-head"><span class="rank-ico big">${esc(g.cg.icone || '★')}</span><div><div class="clan-tag">${g.ms.length} ${g.ms.length > 1 ? 'membros' : 'membro'}</div><div class="clan-name">${esc(g.cg.nome)}</div></div></div>
       <ul class="lead-list">${g.ms.map(m => `<li><span class="who"><b>${esc(m.nome)}</b><small>Poder ${fmt(total(m))}</small></span><span class="muted">Lv ${m.level || '—'}</span></li>`).join('')}</ul>
     </article>`).join('')}</div>` : '<div class="note">Nenhum cargo de liderança definido ainda.</div>'}`;
-};
+}
 
 pages.fama = () => {
   if (!isAdmin()) { location.hash = '#/inicio'; return pages.inicio(); }
@@ -463,10 +491,12 @@ pages.fama = () => {
   const linhas = p.linhas
     .filter(l => !q || norm(l.m.nome).includes(q))
     .sort((a, b) => (b.falta > 0) - (a.falta > 0) || a.falta - b.falta || a.m.nome.localeCompare(b.m.nome));
+  const todos = c.id === '*';
   return `<h1 class="h-page">Fama</h1>
-    <p class="sub">Estoque de fama do clã <b style="color:${esc(c.cor)}">${esc(c.nome)}</b> e quanto cada membro precisa para subir de cargo: quanto o clã envia e quanto o membro precisa conseguir por conta própria.</p>
+    <div class="bar filtro-bar">${filtroBar()}</div>
+    <p class="sub">Estoque de fama ${todos ? 'dos <b>três clãs</b> (cada clã com o seu estoque)' : `do clã <b style="color:${esc(c.cor)}">${esc(c.nome)}</b>`} e quanto cada membro precisa para subir de cargo: quanto o clã envia e quanto o membro precisa conseguir por conta própria.</p>
     <div class="stats" style="margin-top:0">
-      <div class="stat"><div class="k">Estoque do clã</div><div class="v">${fmt(c.fama)}</div></div>
+      <div class="stat"><div class="k">Estoque ${todos ? 'dos clãs' : 'do clã'}</div><div class="v">${fmt(c.fama)}</div></div>
       <div class="stat"><div class="k">Falta (todos)</div><div class="v cfl">${fmt(p.falta)}</div></div>
       <div class="stat"><div class="k">Clã vai enviar</div><div class="v" style="color:var(--ok)">${fmt(p.envio)}</div></div>
       <div class="stat"><div class="k">Membros precisam conseguir</div><div class="v" style="color:var(--warn)">${fmt(p.precisa)}</div></div>
@@ -478,7 +508,7 @@ pages.fama = () => {
       const cg = cargoById(l.m.cargoId);
       const base = cg && !cg.lideranca ? cg.fama : 0;
       const pr = l.p ? Math.min(100, Math.max(0, ((+l.m.fama || 0) - base) / Math.max(1, l.p.fama - base) * 100)) : 100;
-      return `<tr><td><b>${esc(l.m.nome)}</b></td><td>${cargoPill(cg)}</td><td class="n">${fmt(l.m.fama)}</td>
+      return `<tr><td><b>${esc(l.m.nome)}</b>${todos ? `<br><small class="cla-mini">${clanPill(clanById(l.m.clanId))}</small>` : ''}</td><td>${cargoPill(cg)}</td><td class="n">${fmt(l.m.fama)}</td>
         <td>${l.p ? cargoPill(l.p) + ` <span class="muted">${fmt(l.p.fama)}</span>` : `<span class="muted">${cg?.lideranca ? 'Liderança' : 'Cargo máximo'}</span>`}</td>
         <td><div class="prog ${l.p && l.falta === 0 ? 'done' : ''}"><i style="width:${pr.toFixed(0)}%"></i></div></td>
         <td class="n">${l.p ? fmt(l.falta) : '—'}</td><td class="n send">${l.envio ? fmt(l.envio) : '—'}</td><td class="n need">${l.precisa ? fmt(l.precisa) : (l.p && l.falta === 0 ? '<span style="color:var(--ok)">Pronto ✓</span>' : '—')}</td>
@@ -562,6 +592,27 @@ const cargoOpts = sel => DB.cargos.slice().sort((a, b) => a.ordem - b.ordem).map
 const clanOpts = sel => DB.clans.map(c => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.nome)}</option>`).join('');
 const fIn = (ent, id, f, v, type = 'text', extra = '') => `<input class="inp" data-ent="${ent}" data-id="${id}" data-f="${f}" type="${type === 'number' ? 'text' : type}" value="${type === 'number' ? fmt(v) : esc(v)}" ${type === 'number' ? 'data-num="1" inputmode="numeric" autocomplete="off"' : ''} ${extra}>`;
 
+/* gabinetes coletados no jogo (gabinetes.js fica só no computador: o quadro aparece só no localhost) */
+function gabColeta() {
+  const L = window.GAB_COLETA; if (!Array.isArray(L)) return null;
+  const porNick = new Map(DB.membros.map(m => [norm(m.nome), m]));
+  const mud = [], fora = [];
+  L.forEach(x => {
+    const m = porNick.get(norm(x.nome));
+    if (!m) fora.push(x);
+    else if ((m.gabinete || '') !== x.gab) mud.push({ m, de: m.gabinete || '', para: x.gab });
+  });
+  return { mud, fora, total: L.length };
+}
+function gabColetaBox() {
+  const g = gabColeta(); if (!g) return '';
+  const nome = s => s ? esc(s) : '<i>sem gabinete</i>';
+  return `<div class="note"><b>Gabinetes coletados no jogo</b> (${g.total} membros dos 3 clãs): <b>${g.mud.length}</b> mudança(s) no site, <b>${g.fora.length}</b> nick(s) não encontrado(s).
+    ${g.mud.length ? `<details><summary>Ver mudanças</summary><ul>${g.mud.map(x => `<li><b>${esc(x.m.nome)}</b> (${esc(clanById(x.m.clanId)?.nome || '?')}): ${nome(x.de)} → ${nome(x.para)}</li>`).join('')}</ul></details>` : ''}
+    ${g.fora.length ? `<details><summary>Nicks da coleta que não estão no site</summary><ul>${g.fora.map(x => `<li>${esc(x.nome)} (${esc(x.cla)}): ${nome(x.gab)}</li>`).join('')}</ul></details>` : ''}
+    ${g.mud.length ? `<p><button class="btn gold" data-gabcoleta="1">Aplicar ${g.mud.length} gabinete(s)</button></p>` : ''}</div>`;
+}
+
 const admin = {
   membros() {
     const q = norm(ui.admBusca);
@@ -573,6 +624,7 @@ const admin = {
       <label>Cargo<select class="sel" name="cargoId">${cargoOpts('memb')}</select></label>
       <label>Level<input class="inp" name="level" type="number" min="0" max="99" value="1" style="width:80px"></label>
       <button class="btn gold">+ Adicionar membro</button></form>
+    ${gabColetaBox()}
     <div class="bar"><select class="sel" id="admClan"><option value="*">Todos os clãs</option>${clanOpts(ui.admClan)}</select>
       <input class="inp search" id="admBusca" placeholder="Buscar nick…" value="${esc(ui.admBusca)}"><span class="muted">${ms.length} membros</span></div>
     <div class="tbl-wrap"><table><thead><tr><th>Nick</th><th>Clã</th><th>Cargo</th><th>Gabinete</th><th class="n">Level</th><th class="n" style="color:var(--atk)">Ataque</th><th class="n" style="color:var(--def)">Defesa</th><th class="n" style="color:var(--cfl)">Conflito</th><th class="n">Fama</th><th></th></tr></thead><tbody>
@@ -652,7 +704,7 @@ const admin = {
     <form class="form-row" id="addConta"><label>Usuário (nick)<input class="inp" name="user" required maxlength="40" autocomplete="off"></label>
       <label>Senha (vazio = gerar depois)<input class="inp" name="pw" type="password" minlength="6" autocomplete="new-password"></label>
       <label>Cargo no site<select class="sel" name="papel"><option value="membro">👤 Membro</option><option value="staff">🛡️ Staff</option><option value="admin">👑 Admin</option></select></label>
-      <label>Clã (para membro)<select class="sel" name="clanId">${clanOpts(ui.ctx)}</select></label>
+      <label>Clã (para membro)<select class="sel" name="clanId">${clanOpts(filtro())}</select></label>
       <label>Personagem<select class="sel" name="membroId">${membroOpts('')}</select></label>
       <button class="btn gold">+ Criar conta</button></form>
     <div class="tbl-wrap"><table id="tblContas"><thead><tr><th>Usuário</th><th class="th-site">🔐 Cargo no site</th><th>Clã</th><th>Personagem</th><th>🎮 Cargo no jogo</th><th>Senha</th><th></th></tr></thead><tbody>
@@ -1166,9 +1218,8 @@ function render(keepFocus) {
   $('#navAdmin').hidden = !isAdmin();
   $('#navFama').hidden = !isAdmin(); // fama: só a liderança (admins)
   nav.querySelectorAll('a').forEach(a => a.classList.toggle('on', a.dataset.r === r));
-  const c = s && ctxClan();
-  $('#navCtx').innerHTML = !s ? '' : isAdmin()
-    ? `<select class="sel ctx-sel" id="ctxSel" aria-label="Clã em foco">${clanOpts(ui.ctx)}</select>`
+  const c = s && clanById(s.clanId);
+  $('#navCtx').innerHTML = !s || isAdmin() || !c ? ''
     : `<span class="ctx-pill" style="--c:${esc(c.cor)}"><i class="dot"></i>${esc(c.nome)}</span>`;
   // abrir a página de avisos marca os visíveis como lidos (o destaque "Novo" fica até sair)
   if (r === 'avisos') marcarLidos(meusAvisos().map(a => a.id));
@@ -1202,12 +1253,18 @@ document.addEventListener('click', async e => {
   if (d.lgpd === 'excluir') return excluirMinhaConta();
   if (d.selclan) {
     if (!podeVer(d.selclan)) return toast('🔒 Você só pode ver o ranking do seu clã');
-    ui.sel = d.selclan; ui.geral = false; render();
+    ui.filtro = d.selclan; render();
     $('#rkPanel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
   else if (d.sort) { ui.rkSort = d.sort; render(); }
-  else if (t.id === 'geral') { ui.geral = !ui.geral; render(); }
+  else if (d.filtro) { if (!podeFiltrar(d.filtro)) return toast('🔒 Somente membros deste clã'); ui.filtro = d.filtro; render(); }
   else if (d.admtab) { ui.admTab = d.admtab; if (route() !== 'admin') location.hash = '#/admin'; else render(); }
+  else if (d.gabcoleta && isAdmin()) {
+    const g = gabColeta(); if (!g?.mud.length) return;
+    if (!await confirmar(`Aplicar ${g.mud.length} gabinete(s) da coleta do jogo nos membros? Isso salva no banco do site.`, 'Aplicar')) return;
+    g.mud.forEach(x => { x.m.gabinete = x.para; });
+    save(`${g.mud.length} gabinete(s) aplicados`); render();
+  }
   else if ((d.aprovar || d.recusar) && isAdmin()) {
     const p = DB.pedidos.find(x => x.id === (d.aprovar || d.recusar)); if (!p || p.status !== 'pendente') return;
     if (d.aprovar) {
@@ -1325,7 +1382,6 @@ document.addEventListener('change', e => {
     }).catch(() => { t.checked = !t.checked; toast('Não deu para salvar. Tente de novo.'); }).finally(() => { t.disabled = false; });
     return;
   }
-  if (t.id === 'ctxSel') { ui.ctx = t.value; ui.sel = t.value; ui.geral = false; render(); return; }
   if (t.id === 'admClan') { ui.admClan = t.value; render(); return; }
   if (t.id === 'filtroConta') { ui.contaFiltro = t.value; filtrarContas(); return; }
   if (t.id === 'importar') {
@@ -1404,7 +1460,7 @@ document.addEventListener('submit', async e => {
     UID = data.user.id;
     try { await entrarNaNuvem(); } catch (x) { toast('Erro ao carregar os dados: ' + x.message); }
     const a = minhaConta();
-    if (a && papel(a) !== 'admin') { ui.sel = a.clanId; ui.ctx = a.clanId; }
+    if (a && papel(a) !== 'admin') { ui.filtro = a.clanId; ui.filtroDe = null; }
     location.hash = '#/inicio'; render(); toast('Senha criada! Bem-vindo, ' + user);
     return;
   }
@@ -1430,7 +1486,7 @@ document.addEventListener('submit', async e => {
     try { await entrarNaNuvem(); } catch (x) { err.textContent = 'Erro ao carregar os dados: ' + x.message; return; }
     const a = minhaConta();
     if (!a || !sess()) { await logout(); toast('Essa conta não tem acesso. Fale com um admin.'); return; }
-    if (papel(a) !== 'admin') { ui.sel = a.clanId; ui.ctx = a.clanId; }
+    if (papel(a) !== 'admin') { ui.filtro = a.clanId; ui.filtroDe = null; }
     location.hash = '#/inicio'; render(); toast('Bem-vindo, ' + a.user);
     return;
   }
@@ -1553,4 +1609,5 @@ async function iniciar() {
   PRONTO = true; render();
 }
 render(); iniciar();
+if (['localhost', '127.0.0.1'].includes(location.hostname)) { const s = document.createElement('script'); s.src = 'gabinetes.js?v=' + Date.now(); s.onload = () => render(); document.head.appendChild(s); }
 })();
