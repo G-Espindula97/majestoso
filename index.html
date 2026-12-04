@@ -16,7 +16,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;900&family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=202612042030">
+<link rel="stylesheet" href="styles.css?v=202612042130">
 </head>
 <body>
 <div class="storm" aria-hidden="true"><div class="flash"></div></div>
@@ -27,13 +27,13 @@
     <img src="logo.svg" alt="" width="44" height="48">
     <span class="brand-text"><b>MAJESTOSO</b><small>Dino Storm</small></span>
   </a>
-  <a class="bell" id="bell" href="#/avisos" hidden aria-label="Avisos">🔔<span class="bell-n" id="bellN" hidden></span></a>
+  <button class="bell" id="bell" hidden aria-label="Notificações" aria-expanded="false" aria-controls="sinoPainel">🔔<span class="bell-n" id="bellN" hidden></span></button>
+  <div class="sino-painel" id="sinoPainel" role="dialog" aria-label="Notificações" hidden></div>
   <button class="menu-btn" id="menuBtn" aria-label="Abrir menu" aria-expanded="false">☰</button>
   <nav class="nav" id="nav" hidden>
     <a href="#/inicio" data-r="inicio">Início</a>
     <a href="#/clas" data-r="clas">Clãs & Ranking</a>
     <a href="#/lideranca" data-r="lideranca">Liderança</a>
-    <a href="#/avisos" data-r="avisos" id="navAvisos" hidden>Avisos</a>
     <a href="#/calendario" data-r="calendario">Calendário</a>
     <a href="#/up" data-r="up">Up</a>
     <a href="#/conta" data-r="conta">Minha conta</a>
@@ -54,8 +54,8 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
-<script src="config.js?v=202612042030"></script>
-<script src="up.js?v=202612042030"></script>
-<script src="app.js?v=202612042030"></script>
+<script src="config.js?v=202612042130"></script>
+<script src="up.js?v=202612042130"></script>
+<script src="app.js?v=202612042130"></script>
 </body>
 </html>

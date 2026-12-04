@@ -334,9 +334,9 @@ pages.inicio = () => {
   return `
   <div class="bar filtro-bar">${filtroBar()}</div>
   ${pend ? `<button class="novos" data-admtab="pedidos"><span class="novos-ic">✍️</span><span><b>${pend} ${pend > 1 ? 'pedidos' : 'pedido'} de troca de nick</b><small>Aguardando aprovação de um admin</small></span><span class="novos-go">Ver →</span></button>` : ''}
-  ${(() => { const nv = naoLidos(); return nv.length ? `<a class="novos" href="#/avisos">
-    <span class="novos-ic">🔔</span><span><b>${nv.length} ${nv.length > 1 ? 'novos avisos' : 'novo aviso'}</b>
-    <small>${nv.slice(0, 3).map(a => `${(TIPOS[a.tipo] || TIPOS.evento).ic} ${esc(a.titulo)}`).join(' · ')}</small></span><span class="novos-go">Ver →</span></a>` : ''; })()}
+  ${(() => { const nv = naoLidos(); return nv.length ? `<button class="novos" data-sino="1">
+    <span class="novos-ic">🔔</span><span><b>${nv.length} ${nv.length > 1 ? 'notificações novas' : 'notificação nova'}</b>
+    <small>${nv.slice(0, 3).map(a => `${a.ic} ${esc(a.titulo)}`).join(' · ')}</small></span><span class="novos-go">Ver →</span></button>` : ''; })()}
   <section class="hero hero-clan" style="--c:${esc(c.cor)}">
     ${emblem(c, 'hero-emb')}
     <div class="hero-txt">
@@ -363,7 +363,7 @@ pages.inicio = () => {
 
   ${isAdmin() ? (() => { const av = meusAvisos().slice(0, 3), l = lidos(); return `<h2 class="h-sec">Últimos avisos</h2>
   ${av.length ? `<div class="avisos">${av.map(a => avisoCard(a, !l.has(a.id))).join('')}</div>` : '<div class="note">Nenhum aviso por aqui ainda.</div>'}
-  <div style="text-align:center;margin-top:10px"><a class="btn" href="#/avisos">Ver todos os avisos →</a></div>`; })() : ''}
+  <div style="text-align:center;margin-top:10px"><button class="btn" data-admtab="avisos">Gerenciar avisos →</button></div>`; })() : ''}
   ${(() => { const ev = proximosEventos().slice(0, 3); return `<h2 class="h-sec">Próximos eventos</h2>
   <div class="eventos">${ev.map(eventoItem).join('') || '<div class="note">Nenhum evento marcado.</div>'}</div>
   <div style="text-align:center;margin-top:10px"><a class="btn" href="#/calendario">Abrir calendário →</a></div>`; })()}
@@ -651,10 +651,10 @@ pages.login = () => {
 pages.admin = () => {
   if (!isAdmin()) { location.hash = '#/inicio'; return pages.inicio(); }
   const np = DB.pedidos.filter(p => p.status === 'pendente').length;
-  const tabs = [['membros', 'Membros & pontos'], ['fama', 'Fama'], ['pedidos', `Pedidos${np ? ` <span class="tab-n">${np}</span>` : ''}`], ...(isMaster() ? [['contas', 'Contas de acesso']] : []), ['cargos', 'Cargos'], ['dados', 'Backup']];
+  const tabs = [['membros', 'Membros & pontos'], ['fama', 'Fama'], ['avisos', 'Avisos'], ['pedidos', `Pedidos${np ? ` <span class="tab-n">${np}</span>` : ''}`], ...(isMaster() ? [['contas', 'Contas de acesso']] : []), ['cargos', 'Cargos'], ['dados', 'Backup']];
   return `<div class="adm-head"><div><h1 class="h-page">Área do Admin</h1><p class="sub" style="margin:0">Logado como <b>${esc(sess().user)}</b>. Alterações são salvas automaticamente.</p></div></div>
     <div class="bar"><div class="tabs">${tabs.map(([v, l]) => `<button data-admtab="${v}" class="${ui.admTab === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
-    <div class="adm ${['membros', 'contas', 'fama'].includes(ui.admTab) ? '' : 'compact'}">${(admin[ui.admTab] && (ui.admTab !== 'contas' || isMaster()) ? admin[ui.admTab] : admin.membros)()}</div>`;
+    <div class="adm ${['membros', 'contas', 'fama', 'avisos'].includes(ui.admTab) ? '' : 'compact'}">${(admin[ui.admTab] && (ui.admTab !== 'contas' || isMaster()) ? admin[ui.admTab] : admin.membros)()}</div>`;
 };
 
 const cargoOpts = sel => DB.cargos.slice().sort((a, b) => a.ordem - b.ordem).map(c => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.icone || '')} ${esc(c.nome)}</option>`).join('');
@@ -683,6 +683,7 @@ function gabColetaBox() {
 }
 
 const admin = {
+  avisos: () => avisosTela(),
   fama: () => famaTela(),
   membros() {
     const q = norm(ui.admBusca), fc = filtro();
@@ -841,11 +842,35 @@ pages.conta = () => {
     </div>`;
 };
 // admin vê todos; membro vê os gerais (todos os clãs) e os do próprio clã
-const meusAvisos = () => !isAdmin() ? [] : (DB.avisos || []).filter(a => a.clanId === '*' || podeVer(a.clanId)).sort((a, b) => b.criado - a.criado);
+const meusAvisos = () => (DB.avisos || []).filter(a => a.clanId === '*' || podeVer(a.clanId)).sort((a, b) => b.criado - a.criado);
 const lidosKey = () => 'majestoso:lidos:' + (sess()?.user || '').toLowerCase();
 function lidos() { try { return new Set(JSON.parse(localStorage.getItem(lidosKey()) || '[]')); } catch (e) { return new Set(); } }
 function marcarLidos(ids) { const s = lidos(); ids.forEach(i => s.add(i)); try { localStorage.setItem(lidosKey(), JSON.stringify([...s])); } catch (e) {} }
-const naoLidos = () => { const l = lidos(); return meusAvisos().filter(a => !l.has(a.id)); };
+function minhasNotifs() {
+  const me = meuPersonagem(), out = [];
+  meusAvisos().forEach(a => { const t = TIPOS[a.tipo] || TIPOS.evento; out.push({ id: a.id, em: a.criado, ic: t.ic, tipo: t.nome, titulo: a.titulo, texto: a.texto, extra: a.quando ? '🕒 ' + quando(a.quando) : '', por: a.por }); });
+  (DB.eventos || []).filter(e => e.clanId === '*' || podeVer(e.clanId)).forEach(e => out.push({ id: 'ev:' + e.id, em: e.criado, ic: '📅', tipo: 'Calendário', titulo: 'Novo evento: ' + e.titulo, texto: e.texto, extra: '🕒 ' + (e.diaInteiro ? new Date(e.inicio).toLocaleDateString('pt-BR') + ' (dia todo)' : quando(e.inicio)), por: e.por, href: '#/calendario' }));
+  if (me) {
+    (DB.envios || []).filter(e => e.membroId === me.id).forEach(e => out.push({ id: 'fm:' + e.id, em: e.data, ic: '⭐', tipo: 'Fama', titulo: 'Você recebeu ' + fmt(e.qtd) + ' de fama', texto: '', extra: '', por: e.por, href: '#/conta' }));
+    (DB.pedidos || []).filter(p => p.membroId === me.id && p.status !== 'pendente').forEach(p => out.push({ id: 'pd:' + p.id + ':' + p.status, em: p.decidido, ic: p.status === 'aprovado' ? '✅' : '❌', tipo: 'Nick', titulo: 'Troca de nick ' + (p.status === 'aprovado' ? 'aprovada' : 'recusada'), texto: p.de + ' → ' + p.para, extra: '', por: p.decididoPor, href: '#/conta' }));
+  }
+  return out.filter(n => n.em).sort((a, b) => b.em - a.em).slice(0, 60);
+}
+// só conta como nova o que chegou nos últimos 14 dias (evita uma enxurrada de coisas antigas)
+const naoLidos = () => { const l = lidos(), lim = Date.now() - 14 * 864e5; return minhasNotifs().filter(n => !l.has(n.id) && n.em > lim); };
+function sinoPainel(abrir) {
+  const p = $('#sinoPainel'), b = $('#bell');
+  if (!abrir) { p.hidden = true; b.setAttribute('aria-expanded', 'false'); return; }
+  const novos = new Set(naoLidos().map(n => n.id)), lista = minhasNotifs();
+  p.innerHTML = `<div class="sino-top"><b>Notificações</b>${novos.size ? `<span class="sino-qt">${novos.size} ${novos.size > 1 ? 'novas' : 'nova'}</span>` : ''}<button class="sino-x" data-sino="0" aria-label="Fechar">✕</button></div>
+    <div class="sino-lista">${lista.map(n => `<${n.href ? `a href="${n.href}"` : 'div'} class="sino-it ${novos.has(n.id) ? 'novo' : ''}">
+      <span class="sino-ic">${n.ic}</span><span class="sino-tx"><small>${esc(n.tipo)} · ${new Date(n.em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</small>
+      <b>${esc(n.titulo)}</b>${n.texto ? `<span>${esc(n.texto)}</span>` : ''}${n.extra || n.por ? `<small>${esc(n.extra)}${n.extra && n.por ? ' · ' : ''}${n.por ? 'por ' + esc(n.por) : ''}</small>` : ''}</span>
+    </${n.href ? 'a' : 'div'}>`).join('') || '<p class="sino-vazio">Nenhuma notificação ainda.</p>'}</div>`;
+  p.hidden = false; b.setAttribute('aria-expanded', 'true');
+  marcarLidos(lista.map(n => n.id));
+  $('#bellN').hidden = true;
+}
 const quando = ts => new Date(ts).toLocaleString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 function avisoCard(a, novo) {
   const t = TIPOS[a.tipo] || TIPOS.evento;
@@ -863,8 +888,7 @@ function avisoCard(a, novo) {
   </article>`;
 }
 
-pages.avisos = () => {
-  if (!isAdmin()) { location.hash = '#/inicio'; return pages.inicio(); }
+function avisosTela() {
   const l = lidos();
   const todos = meusAvisos();
   const lista = ui.avTipo === '*' ? todos : todos.filter(a => a.tipo === ui.avTipo);
@@ -872,8 +896,7 @@ pages.avisos = () => {
   const filtros = [['*', 'Todos', '🔔'], ...Object.entries(TIPOS).map(([k, t]) => [k, t.nome, t.ic])];
   const pad = new Date(Date.now() + 864e5); pad.setMinutes(0, 0, 0);
   const local = new Date(pad - pad.getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
-  return `<h1 class="h-page">Avisos</h1>
-    <p class="sub">Notificações de guerra, eventos e cybers da aliança${isAdmin() ? '' : ' e do seu clã'}.</p>
+  return `<p class="sub">Publique avisos de guerra, eventos e cybers. Eles chegam no sino 🔔 e no celular de quem tem notificação ligada.</p>
     ${guerraCard()}
     ${isAdmin() ? `<form class="card aviso-form" id="addAviso">
       <h3 class="h-card">Novo aviso</h3>
@@ -889,7 +912,9 @@ pages.avisos = () => {
     <div class="bar"><div class="tabs">${filtros.map(([k, n, ic]) => `<button data-avtipo="${k}" class="${ui.avTipo === k ? 'on' : ''}">${ic} ${n} <small>${cont(k)}</small></button>`).join('')}</div>
       ${isAdmin() && lista.length > 1 ? `<button class="btn sm red" style="margin-left:auto" data-limpaavisos="${ui.avTipo}">🗑️ Apagar ${ui.avTipo === '*' ? 'todos' : 'todos de ' + TIPOS[ui.avTipo].nome} (${lista.length})</button>` : ''}</div>
     <div class="avisos">${lista.map(a => avisoCard(a, !l.has(a.id))).join('') || '<div class="note">Nenhum aviso por aqui ainda.</div>'}</div>`;
-};
+}
+// endereço antigo (e o link das notificações no celular): admin vai pro Admin › Avisos, membro abre o sino
+pages.avisos = () => { if (isAdmin()) { ui.admTab = 'avisos'; location.hash = '#/admin'; return pages.admin(); } ui.abrirSino = true; location.hash = '#/inicio'; return pages.inicio(); };
 
 /* ---------- calendário de eventos ---------- */
 if (!Array.isArray(DB.eventos)) DB.eventos = [];
@@ -1003,7 +1028,7 @@ function aplicarGuerra(s) {
   if (!g) return;
   const n = naoLidos().length;
   bar.innerHTML = `<span class="war-tag">⚔️ GUERRA</span><span>${g.contra ? `Contra <b>${esc(g.contra)}</b> · ` : ''}desde ${quando(g.desde)}</span>
-    ${n ? `<a href="#/avisos">${n} ${n > 1 ? 'avisos não lidos' : 'aviso não lido'} →</a>` : ''}
+    ${n ? `<button class="war-lnk" data-sino="1">${n} ${n > 1 ? 'notificações novas' : 'notificação nova'} →</button>` : ''}
     <button class="war-som" data-mudo="1" title="${mudo() ? 'Ligar som' : 'Silenciar apito e hino'}">${mudo() ? '🔇' : '🔊'}</button>
     ${isAdmin() ? '<button class="war-som" data-guerra="off">🕊️ Encerrar</button>' : ''}`;
   const bg = $('#warBg');
@@ -1268,17 +1293,17 @@ function render(keepFocus) {
   const nav = $('#nav');
   const menu = s && r !== 'aceite';
   nav.hidden = !menu; $('#menuBtn').hidden = !menu;
-  $('#navAdmin').hidden = !isAdmin(); $('#navAvisos').hidden = !isAdmin();
+  $('#navAdmin').hidden = !isAdmin();
   nav.querySelectorAll('a').forEach(a => a.classList.toggle('on', a.dataset.r === r));
   const c = s && clanById(s.clanId);
   $('#navCtx').innerHTML = !s || isAdmin() || !c ? ''
     : `<span class="ctx-pill" style="--c:${esc(c.cor)}"><i class="dot"></i>${esc(c.nome)}</span>`;
   // abrir a página de avisos marca os visíveis como lidos (o destaque "Novo" fica até sair)
-  if (r === 'avisos') marcarLidos(meusAvisos().map(a => a.id));
   const n = s ? naoLidos().length : 0;
-  $('#bell').hidden = !s || !isAdmin();
+  $('#bell').hidden = !s; if (!s) sinoPainel(false);
   $('#bellN').hidden = !n; $('#bellN').textContent = n > 9 ? '9+' : n;
-  $('#bell').setAttribute('aria-label', n ? `Avisos: ${n} novo(s)` : 'Avisos');
+  $('#bell').setAttribute('aria-label', n ? `Notificações: ${n} nova(s)` : 'Notificações');
+  if (s && ui.abrirSino) { ui.abrirSino = false; sinoPainel(true); }
   aplicarGuerra(s);
   filtrarContas(); // mantém a busca da tela de contas depois de cada atualização
   if (active) { const el = document.getElementById(active); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch (e) {} } }
@@ -1289,9 +1314,14 @@ $('#navOut').addEventListener('click', logout);
 
 /* ---------- eventos ---------- */
 document.addEventListener('click', async e => {
+  const pn = $('#sinoPainel');
+  if (!pn.hidden && !e.target.closest('#sinoPainel, #bell, [data-sino]')) sinoPainel(false);
+  if (e.target.closest('.sino-it')) sinoPainel(false);
   const t = e.target.closest('button');
   if (!t || t.id === 'navOut') return;
   const d = t.dataset;
+  if (t.id === 'bell') return sinoPainel($('#sinoPainel').hidden);
+  if (d.sino) { e.stopPropagation(); return sinoPainel(d.sino === '1'); }
   if (d.app) {
     if (d.app === 'ligar') ativarPush();
     else if (d.app === 'desligar') desativarPush();

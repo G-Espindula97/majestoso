@@ -569,3 +569,23 @@ main.wide{max-width:none;padding-left:clamp(16px,2vw,32px);padding-right:clamp(1
 .fama-hfiltro input[type=date]{width:auto;color-scheme:dark}
 .fama-soma{margin:0 0 8px;font-size:14px;color:var(--muted)}
 .fama-soma b{color:var(--text)}
+
+/* sino de notificações */
+.bell{cursor:pointer;color:inherit;font-family:inherit}
+.sino-painel{position:fixed;top:68px;right:12px;z-index:60;width:min(390px,calc(100vw - 24px));max-height:min(72vh,560px);display:flex;flex-direction:column;background:#15110b;border:1px solid var(--line-2);border-radius:14px;box-shadow:0 18px 50px rgba(0,0,0,.6);overflow:hidden}
+.sino-painel[hidden]{display:none}
+.sino-top{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--line-2)}
+.sino-qt{font-size:12px;background:var(--red);color:#fff;border-radius:999px;padding:1px 8px}
+.sino-x{margin-left:auto;background:none;border:0;color:inherit;font-size:16px;cursor:pointer;padding:4px 6px;border-radius:8px}
+.sino-x:hover{background:rgba(212,166,64,.12)}
+.sino-lista{overflow:auto}
+.sino-it{display:flex;gap:10px;padding:11px 14px;border-bottom:1px solid rgba(255,255,255,.05);color:inherit;text-decoration:none}
+a.sino-it:hover{background:rgba(212,166,64,.08)}
+.sino-it.novo{background:rgba(212,166,64,.1);box-shadow:inset 3px 0 0 var(--gold,#d4a640)}
+.sino-ic{font-size:20px;line-height:1.2}
+.sino-tx{display:flex;flex-direction:column;gap:2px;min-width:0}
+.sino-tx b{font-size:14px}
+.sino-tx span{font-size:13px;opacity:.85;white-space:pre-line;overflow-wrap:anywhere}
+.sino-tx small{font-size:11.5px;opacity:.65}
+.sino-vazio{padding:22px 14px;text-align:center;opacity:.7;margin:0}
+.war-lnk{background:none;border:0;color:inherit;font:inherit;text-decoration:underline;cursor:pointer}
