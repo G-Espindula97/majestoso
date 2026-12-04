@@ -126,7 +126,7 @@ async function baixarEstado() {
   if (error) throw error;
   return data;
 }
-function normalizar() { for (const k of ['avisos', 'pedidos', 'eventos', 'envios', 'producao']) if (!Array.isArray(DB[k])) DB[k] = []; }
+function normalizar() { for (const k of ['avisos', 'pedidos', 'eventos', 'envios', 'producao', 'youtubers']) if (!Array.isArray(DB[k])) DB[k] = []; }
 function aplicarRemoto(r) {
   if (!r?.dados?.clans) return false;
   const contas = DB.admins;
@@ -375,26 +375,34 @@ pages.inicio = () => {
   ${podium(ranking, 'total', m => todos ? (clanById(m.clanId)?.nome || '') : (cargoById(m.cargoId)?.nome || '')) || '<div class="note">Nenhuma pontuação de batalha registrada ainda.</div>'}
   <div style="text-align:center;margin-top:-6px"><a class="btn" href="#/clas">Ver ranking completo →</a></div>
 
-  <div class="${isAdmin() ? 'two' : 'one'}">
+  <div class="two">
     <section class="card">
       <h3 class="h-card">Liderança</h3>
       ${lideres.length ? `<ul class="lead-list">${lideres.map(m => { const cg = cargoById(m.cargoId); return `<li><span class="rank-ico">${esc(cg.icone || '★')}</span><span class="who"><b>${esc(m.nome)}</b><small>${esc(cg.nome)}</small></span></li>`; }).join('')}</ul>`
         : '<p class="muted">Nenhum cargo de liderança definido.</p>'}
       <a class="lnk" href="#/lideranca">Ver liderança →</a>
     </section>
-    ${isAdmin() ? `<section class="card">
-      <h3 class="h-card">Fama ${todos ? 'dos clãs' : 'do clã'} <span class="pill lead">liderança</span></h3>
-      <div class="fama-box">
-        <div><span>Estoque</span><b>${fmt(c.fama)}</b></div>
-        <div><span>Já enviado</span><b style="color:var(--ok)">${fmt(enviadoDoClan(c.id))}</b></div>
-      </div>
-      <div class="h-mini">Mais perto de subir de cargo</div>
-      ${perto.length ? `<ul class="near">${perto.map(l => `<li><b>${esc(l.m.nome)}</b><span>${l.falta ? 'faltam ' + fmt(l.falta) : '<span style="color:var(--ok)">pronto ✓</span>'} → ${esc(l.p.nome)}</span></li>`).join('')}</ul>` : '<p class="muted">Ninguém na escada de promoção.</p>'}
-      <a class="lnk" href="#/fama">Abrir Fama no Admin →</a>
-    </section>` : ''}
+    ${youtubersCard()}
   </div>
   ${comparativo()}`;
 };
+
+// youtubers da aliança: o admin cola o link do canal; a Edge Function "youtube" busca nome, foto e inscritos
+const ytOk = u => /^https:\/\/(www\.)?youtube\.com\//.test(String(u || ''));
+function youtubersCard() {
+  const ys = (DB.youtubers || []).filter(y => ytOk(y.url));
+  return `<section class="card yt-card">
+      <h3 class="h-card"><span class="yt-logo" aria-hidden="true">▶</span> Nossos youtubers</h3>
+      ${ys.length ? `<ul class="yt-lista">${ys.map(y => `<li>
+        <a class="yt-it" href="${esc(y.url)}" target="_blank" rel="noopener noreferrer" title="Abrir o canal no YouTube">
+          <span class="yt-av" aria-hidden="true">${esc((y.nome || '?').trim().charAt(0).toUpperCase())}${y.foto ? `<img src="${esc(y.foto)}" alt="" width="52" height="52" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}</span>
+          <span class="yt-tx"><b>${esc(y.nome)}</b><small>${esc(y.handle || '')}${y.inscritos ? ` · ${esc(y.inscritos)}` : ''}</small>${y.descricao ? `<span>${esc(y.descricao)}</span>` : ''}</span>
+          <span class="yt-go">Ver canal ↗</span>
+        </a>${isAdmin() ? `<button class="btn sm red" data-delyt="${y.id}" title="Tirar este canal" aria-label="Tirar o canal ${esc(y.nome)}">✕</button>` : ''}</li>`).join('')}</ul>`
+        : `<p class="muted">${isAdmin() ? 'Nenhum canal ainda. Cole abaixo o link do canal de um youtuber da aliança.' : 'Em breve os canais dos youtubers da aliança aparecem aqui.'}</p>`}
+      ${isAdmin() ? `<form class="yt-add" id="ytAdd"><input class="inp" name="url" required autocomplete="off" placeholder="Cole o link do canal (ex.: youtube.com/@nome)" aria-label="Link do canal no YouTube"><button class="btn gold sm">Adicionar</button></form>` : ''}
+    </section>`;
+}
 
 // top 3 de méritos (ataque + defesa + conflito) de cada clã — todo mundo vê
 function topMeritos() {
@@ -1372,6 +1380,11 @@ document.addEventListener('click', async e => {
     else ui.calMes = new Date(m0.getFullYear(), m0.getMonth() + +d.calnav, 1).getTime();
     render();
   }
+  else if (d.delyt && isAdmin()) {
+    const y = DB.youtubers.find(x => x.id === d.delyt); if (!y) return;
+    if (!await confirmar(`Tirar o canal "${y.nome}" da tela inicial?`)) return;
+    DB.youtubers = DB.youtubers.filter(x => x.id !== d.delyt); save('Canal removido'); render();
+  }
   else if (d.delevento && isAdmin()) {
     if (!await confirmar('Remover este evento?')) return;
     DB.eventos = DB.eventos.filter(e => e.id !== d.delevento); save('Evento removido'); render();
@@ -1686,6 +1699,20 @@ document.addEventListener('submit', async e => {
   } else if (f.id === 'addCargo') {
     DB.cargos.push({ id: uid(), nome: fd.nome.trim(), icone: fd.icone, fama: num(fd.fama), lideranca: !!fd.lideranca, ordem: Math.max(0, ...DB.cargos.map(c => c.ordem)) + 1 });
     save('Cargo adicionado'); render();
+  } else if (f.id === 'ytAdd') {
+    if (!isAdmin()) return;
+    const btn = f.querySelector('button'); btn.disabled = true; btn.textContent = 'Buscando…';
+    try {
+      const { data, error } = await sb.functions.invoke('youtube', { body: { url: (fd.url || '').trim() } });
+      let erro = data?.erro;
+      if (error && !erro) { try { erro = (await error.context?.json())?.erro; } catch (x) {} }
+      if (error || erro || !data?.nome) return toast(erro || 'Não consegui buscar esse canal agora. Tente de novo.');
+      if (!ytOk(data.url)) return toast('Esse link não é de um canal do YouTube');
+      if (DB.youtubers.some(y => y.url === data.url)) return toast('Esse canal já está na lista');
+      DB.youtubers.push({ id: uid(), url: data.url, nome: data.nome, foto: /^https:\/\//.test(data.foto || '') ? data.foto : '', handle: data.handle || '',
+        inscritos: data.inscritos || '', descricao: data.descricao || '', criado: Date.now(), por: sess().user });
+      save('Canal adicionado: ' + data.nome); render();
+    } finally { btn.disabled = false; btn.textContent = 'Adicionar'; }
   } else if (f.id === 'addAviso') {
     const q = fd.quando ? new Date(fd.quando).getTime() : null;
     const a = { id: uid(), tipo: TIPOS[fd.tipo] ? fd.tipo : 'evento', titulo: fd.titulo.trim(), texto: (fd.texto || '').trim(),
