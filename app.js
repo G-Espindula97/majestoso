@@ -222,7 +222,7 @@ function ctxClan() {
 function filtroBar() {
   const f = filtro();
   const ops = [['*', '🌐 3 clãs', 'Os três clãs juntos']].concat(DB.clans.map(c => [c.id, 'Clã ' + c.tag, c.nome]));
-  return `<div class="tabs filtro-cla" role="group" aria-label="Filtrar por clã">${ops.map(([id, l, t]) => { const ok = podeFiltrar(id), on = id === f;
+  return `<span class="filtro-lbl">Filtrar clã</span><div class="tabs filtro-cla" role="group" aria-label="Filtrar clã">${ops.map(([id, l, t]) => { const ok = podeFiltrar(id), on = id === f;
     return `<button data-filtro="${esc(id)}" class="${on ? 'on' : ''}" aria-pressed="${on}" title="${esc(ok ? t : t + ' · somente membros deste clã')}" ${ok ? '' : 'disabled'}>${ok ? '' : '🔒 '}${esc(l)}</button>`; }).join('')}</div>`;
 }
 
@@ -297,7 +297,7 @@ const cargoPill = c => c ? `<span class="pill ${c.lideranca ? 'lead' : ''}">${es
 const medal = i => ['🥇', '🥈', '🥉'][i] || '';
 // posição no ranking: a aliança não usa o 13, ele aparece como 12+1 (depois segue 14, 15…)
 const posTxt = n => n === 13 ? '12+1' : String(n);
-const ui = { filtro: null, filtroDe: null, rkSort: 'total', rkBusca: '', famaBusca: '', admTab: 'membros', admClan: DB.clans[0]?.id || '', admBusca: '', avTipo: '*', contaBusca: '', contaFiltro: '' };
+const ui = { filtro: null, filtroDe: null, rkSort: 'total', rkBusca: '', famaBusca: '', admTab: 'membros', admBusca: '', avTipo: '*', contaBusca: '', contaFiltro: '' };
 
 function podium(list, key, label) {
   const top = list.slice(0, 3);
@@ -615,18 +615,18 @@ function gabColetaBox() {
 
 const admin = {
   membros() {
-    const q = norm(ui.admBusca);
-    const ms = DB.membros.filter(m => (ui.admClan === '*' || m.clanId === ui.admClan) && (!q || norm(m.nome).includes(q)))
+    const q = norm(ui.admBusca), fc = filtro();
+    const ms = DB.membros.filter(m => (fc === '*' || m.clanId === fc) && (!q || norm(m.nome).includes(q)))
       .sort((a, b) => (cargoById(a.cargoId)?.ordem ?? 99) - (cargoById(b.cargoId)?.ordem ?? 99) || a.nome.localeCompare(b.nome));
     return `<form class="form-row" id="addMembro">
       <label>Nick<input class="inp" name="nome" required maxlength="40"></label>
-      <label>Clã<select class="sel" name="clanId">${clanOpts(ui.admClan === '*' ? DB.clans[0]?.id : ui.admClan)}</select></label>
+      <label>Clã<select class="sel" name="clanId">${clanOpts(fc === '*' ? DB.clans[0]?.id : fc)}</select></label>
       <label>Cargo<select class="sel" name="cargoId">${cargoOpts('memb')}</select></label>
       <label>Level<input class="inp" name="level" type="number" min="0" max="99" value="1" style="width:80px"></label>
       <button class="btn gold">+ Adicionar membro</button></form>
     ${gabColetaBox()}
-    <div class="bar"><select class="sel" id="admClan"><option value="*">Todos os clãs</option>${clanOpts(ui.admClan)}</select>
-      <input class="inp search" id="admBusca" placeholder="Buscar nick…" value="${esc(ui.admBusca)}"><span class="muted">${ms.length} membros</span></div>
+    <div class="bar filtro-bar">${filtroBar()}</div>
+    <div class="bar"><input class="inp search" id="admBusca" placeholder="Buscar nick…" value="${esc(ui.admBusca)}"><span class="muted">${ms.length} membros</span></div>
     <div class="tbl-wrap"><table><thead><tr><th>Nick</th><th>Clã</th><th>Cargo</th><th>Gabinete</th><th class="n">Level</th><th class="n" style="color:var(--atk)">Ataque</th><th class="n" style="color:var(--def)">Defesa</th><th class="n" style="color:var(--cfl)">Conflito</th><th class="n">Fama</th><th></th></tr></thead><tbody>
     ${ms.map(m => `<tr>
       <td style="min-width:170px">${fIn('membros', m.id, 'nome', m.nome)}</td>
@@ -1382,7 +1382,6 @@ document.addEventListener('change', e => {
     }).catch(() => { t.checked = !t.checked; toast('Não deu para salvar. Tente de novo.'); }).finally(() => { t.disabled = false; });
     return;
   }
-  if (t.id === 'admClan') { ui.admClan = t.value; render(); return; }
   if (t.id === 'filtroConta') { ui.contaFiltro = t.value; filtrarContas(); return; }
   if (t.id === 'importar') {
     const f = t.files[0]; if (!f) return;

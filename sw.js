@@ -2,7 +2,7 @@
    - deixa o site instalável como app
    - guarda uma cópia das telas para abrir mesmo com internet ruim (sempre tenta a rede primeiro)
    - recebe as notificações (push) e abre o site no lugar certo ao tocar */
-const CACHE = 'majestoso-v9';
+const CACHE = 'majestoso-v10';
 const BASE = ['./', 'index.html', 'styles.css', 'app.js', 'up.js', 'config.js', 'logo.svg', 'manifest.webmanifest', 'icons/i192.png', 'icons/i512.png'];
 
 self.addEventListener('install', e => {

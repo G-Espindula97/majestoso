@@ -529,3 +529,5 @@ main.wide{max-width:none;padding-left:clamp(16px,2vw,32px);padding-right:clamp(1
 .cla-mini{font-size:12px;font-weight:600;color:var(--muted)}
 .cla-mini span{display:inline-flex;align-items:center;gap:6px}
 .cla-mini .dot{background:var(--c)}
+.filtro-bar{align-items:center}
+.filtro-lbl{font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
