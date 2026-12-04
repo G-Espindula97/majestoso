@@ -390,7 +390,7 @@ pages.inicio = () => {
       </div>
       <div class="h-mini">Mais perto de subir de cargo</div>
       ${perto.length ? `<ul class="near">${perto.map(l => `<li><b>${esc(l.m.nome)}</b><span>${l.falta ? 'faltam ' + fmt(l.falta) : '<span style="color:var(--ok)">pronto ✓</span>'} → ${esc(l.p.nome)}</span></li>`).join('')}</ul>` : '<p class="muted">Ninguém na escada de promoção.</p>'}
-      <a class="lnk" href="#/fama">Ver fama de todos →</a>
+      <a class="lnk" href="#/fama">Abrir Fama no Admin →</a>
     </section>` : ''}
   </div>
   ${comparativo()}`;
@@ -503,8 +503,8 @@ function famaResumoHtml() {
     ${avisos.join('')}
     <span class="fr-btns"><button class="btn sm" id="famaLimpar">Limpar</button><button class="btn sm gold" id="famaEnviar" ${ok ? '' : 'disabled'}>Registrar envio</button></span></div>`;
 }
-pages.fama = () => {
-  if (!isAdmin()) { location.hash = '#/inicio'; return pages.inicio(); }
+// tela de Fama: fica dentro do Admin (membro não vê)
+function famaTela() {
   const c = ctxClan(), todos = c.id === '*';
   const clas = todos ? DB.clans : [c];
   const q = norm(ui.famaBusca), S = famaSel(), mst = isMaster();
@@ -532,8 +532,7 @@ pages.fama = () => {
     ? histShow.map(e => `<tr><td>${dt(e.data)}</td>${todos ? `<td>${clanPill(clanById(e.clanId))}</td>` : ''}<td>${e.tipo === 'ajuste' ? `<span class="muted">Total corrigido: ${fmt(e.antes)} → ${fmt(e.depois)}</span>` : 'Fama produzida'}</td><td class="n ${e.qtd < 0 ? 'neg' : 'send'}">${e.qtd > 0 ? '+' : ''}${fmt(e.qtd)}</td><td class="muted">${esc(e.por || '')}</td>${del('delprod', e.id)}</tr>`).join('')
     : histShow.map(e => `<tr><td>${dt(e.data)}</td>${todos ? `<td>${clanPill(clanById(e.clanId))}</td>` : ''}<td>${esc(DB.membros.find(m => m.id === e.membroId)?.nome || e.nome || '—')}</td><td class="n send">${fmt(e.qtd)}</td><td class="muted">${esc(e.por || '')}</td>${del('delenvio', e.id)}</tr>`).join('');
   const cols = 4 + (todos ? 1 : 0) + (mst ? 1 : 0);
-  return `<h1 class="h-page">Fama</h1>
-    <div class="bar filtro-bar">${filtroBar()}</div>
+  return `<div class="bar filtro-bar">${filtroBar()}</div>
     <p class="sub">O clã produz fama aos poucos: lance cada produção e ela soma no estoque. Depois escolha quem recebe e quanto. Cada membro informa a própria fama em <b>Minha conta</b>.</p>
 
     <h2 class="h-sec">1 · Estoque e produção</h2>
@@ -584,6 +583,9 @@ pages.fama = () => {
     </tbody></table></div>
     ${hist.length > 15 ? `<div style="text-align:center;margin-top:10px"><button class="btn" id="famaHist">${ui.famaHistTudo ? 'Mostrar só os últimos' : `Ver todos os ${hist.length}`}</button></div>` : ''}`;
 };
+
+// link antigo #/fama abre a aba Fama do Admin
+pages.fama = () => { if (isAdmin()) { ui.admTab = 'fama'; location.hash = '#/admin'; return pages.admin(); } location.hash = '#/inicio'; return pages.inicio(); };
 
 // mostra o link de convite para o master copiar e mandar ao membro
 function mostrarLink(user, url) {
@@ -649,10 +651,10 @@ pages.login = () => {
 pages.admin = () => {
   if (!isAdmin()) { location.hash = '#/inicio'; return pages.inicio(); }
   const np = DB.pedidos.filter(p => p.status === 'pendente').length;
-  const tabs = [['membros', 'Membros & pontos'], ['pedidos', `Pedidos${np ? ` <span class="tab-n">${np}</span>` : ''}`], ...(isMaster() ? [['contas', 'Contas de acesso']] : []), ['cargos', 'Cargos'], ['dados', 'Backup']];
+  const tabs = [['membros', 'Membros & pontos'], ['fama', 'Fama'], ['pedidos', `Pedidos${np ? ` <span class="tab-n">${np}</span>` : ''}`], ...(isMaster() ? [['contas', 'Contas de acesso']] : []), ['cargos', 'Cargos'], ['dados', 'Backup']];
   return `<div class="adm-head"><div><h1 class="h-page">Área do Admin</h1><p class="sub" style="margin:0">Logado como <b>${esc(sess().user)}</b>. Alterações são salvas automaticamente.</p></div></div>
     <div class="bar"><div class="tabs">${tabs.map(([v, l]) => `<button data-admtab="${v}" class="${ui.admTab === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
-    <div class="adm ${['membros', 'contas'].includes(ui.admTab) ? '' : 'compact'}">${(admin[ui.admTab] && (ui.admTab !== 'contas' || isMaster()) ? admin[ui.admTab] : admin.membros)()}</div>`;
+    <div class="adm ${['membros', 'contas', 'fama'].includes(ui.admTab) ? '' : 'compact'}">${(admin[ui.admTab] && (ui.admTab !== 'contas' || isMaster()) ? admin[ui.admTab] : admin.membros)()}</div>`;
 };
 
 const cargoOpts = sel => DB.cargos.slice().sort((a, b) => a.ordem - b.ordem).map(c => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.icone || '')} ${esc(c.nome)}</option>`).join('');
@@ -681,6 +683,7 @@ function gabColetaBox() {
 }
 
 const admin = {
+  fama: () => famaTela(),
   membros() {
     const q = norm(ui.admBusca), fc = filtro();
     const ms = DB.membros.filter(m => (fc === '*' || m.clanId === fc) && (!q || norm(m.nome).includes(q)))
@@ -1265,7 +1268,6 @@ function render(keepFocus) {
   const menu = s && r !== 'aceite';
   nav.hidden = !menu; $('#menuBtn').hidden = !menu;
   $('#navAdmin').hidden = !isAdmin();
-  $('#navFama').hidden = !isAdmin(); // fama: só a liderança (admins)
   nav.querySelectorAll('a').forEach(a => a.classList.toggle('on', a.dataset.r === r));
   const c = s && clanById(s.clanId);
   $('#navCtx').innerHTML = !s || isAdmin() || !c ? ''
