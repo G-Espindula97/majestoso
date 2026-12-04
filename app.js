@@ -126,7 +126,7 @@ async function baixarEstado() {
   if (error) throw error;
   return data;
 }
-function normalizar() { for (const k of ['avisos', 'pedidos', 'eventos', 'envios']) if (!Array.isArray(DB[k])) DB[k] = []; }
+function normalizar() { for (const k of ['avisos', 'pedidos', 'eventos', 'envios', 'producao']) if (!Array.isArray(DB[k])) DB[k] = []; }
 function aplicarRemoto(r) {
   if (!r?.dados?.clans) return false;
   const contas = DB.admins;
@@ -483,6 +483,7 @@ function blocoLideranca(c) {
 /* Fama: estoque dos clãs + a liderança escolhe os membros e quanto enviar + histórico (tudo numa tela) */
 const famaSel = () => (ui.famaSel = ui.famaSel || {}); // { membroId: quantidade }
 const enviadoPara = id => DB.envios.filter(e => e.membroId === id).reduce((a, e) => a + (+e.qtd || 0), 0);
+const produzidoDoClan = id => DB.producao.filter(e => e.tipo !== 'ajuste' && (id === '*' || e.clanId === id)).reduce((a, e) => a + (+e.qtd || 0), 0);
 const enviadoDoClan = id => DB.envios.filter(e => id === '*' || e.clanId === id).reduce((a, e) => a + (+e.qtd || 0), 0);
 function famaPedido() {
   const sel = Object.entries(famaSel()).map(([id, q]) => ({ m: DB.membros.find(x => x.id === id), q: +q || 0 })).filter(x => x.m);
@@ -506,23 +507,36 @@ pages.fama = () => {
   if (!isAdmin()) { location.hash = '#/inicio'; return pages.inicio(); }
   const c = ctxClan(), todos = c.id === '*';
   const clas = todos ? DB.clans : [c];
-  const q = norm(ui.famaBusca), S = famaSel();
+  const q = norm(ui.famaBusca), S = famaSel(), mst = isMaster();
   const linhas = planoFama(c).linhas
     .filter(l => !q || norm(l.m.nome).includes(q))
     .sort((a, b) => (b.m.id in S) - (a.m.id in S) || (b.falta > 0) - (a.falta > 0) || a.falta - b.falta || a.m.nome.localeCompare(b.m.nome));
   const todosMarcados = linhas.length && linhas.every(l => l.m.id in S);
-  const hist = DB.envios.filter(e => todos || e.clanId === c.id).slice().reverse();
+  const aba = ui.famaHistAba === 'prod' ? 'prod' : 'envios';
+  const hist = (aba === 'prod' ? DB.producao : DB.envios).filter(e => todos || e.clanId === c.id).slice().reverse();
   const histShow = ui.famaHistTudo ? hist : hist.slice(0, 15);
+  const nE = DB.envios.filter(e => todos || e.clanId === c.id).length, nP = DB.producao.filter(e => todos || e.clanId === c.id).length;
+  const dt = d => new Date(d).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
+  const del = (tipo, id) => mst ? `<td class="n"><button class="btn sm red" data-${tipo}="${id}" title="Apagar e desfazer" aria-label="Apagar este registro">✕</button></td>` : '';
+  const histRows = aba === 'prod'
+    ? histShow.map(e => `<tr><td>${dt(e.data)}</td>${todos ? `<td>${clanPill(clanById(e.clanId))}</td>` : ''}<td>${e.tipo === 'ajuste' ? `<span class="muted">Total corrigido: ${fmt(e.antes)} → ${fmt(e.depois)}</span>` : 'Fama produzida'}</td><td class="n ${e.qtd < 0 ? 'neg' : 'send'}">${e.qtd > 0 ? '+' : ''}${fmt(e.qtd)}</td><td class="muted">${esc(e.por || '')}</td>${del('delprod', e.id)}</tr>`).join('')
+    : histShow.map(e => `<tr><td>${dt(e.data)}</td>${todos ? `<td>${clanPill(clanById(e.clanId))}</td>` : ''}<td>${esc(DB.membros.find(m => m.id === e.membroId)?.nome || e.nome || '—')}</td><td class="n send">${fmt(e.qtd)}</td><td class="muted">${esc(e.por || '')}</td>${del('delenvio', e.id)}</tr>`).join('');
+  const cols = 4 + (todos ? 1 : 0) + (mst ? 1 : 0);
   return `<h1 class="h-page">Fama</h1>
     <div class="bar filtro-bar">${filtroBar()}</div>
-    <p class="sub">Cada membro informa a própria fama em <b>Minha conta</b>. Aqui a liderança vê o estoque do clã, escolhe quem vai receber e quanto, e o envio fica registrado no histórico.</p>
+    <p class="sub">O clã produz fama aos poucos: lance cada produção e ela soma no estoque. Depois escolha quem recebe e quanto. Cada membro informa a própria fama em <b>Minha conta</b>.</p>
 
-    <h2 class="h-sec">1 · Estoque ${todos ? 'dos clãs' : 'do clã'}</h2>
+    <h2 class="h-sec">1 · Estoque e produção</h2>
     <div class="fama-cards">${clas.map(x => `<article class="card fama-card" style="--c:${esc(x.cor)}">
       <div class="clan-head">${emblem(x)}<div><div class="clan-tag">Clã ${esc(x.tag)}</div><div class="clan-name">${esc(x.nome)}</div></div></div>
-      <label class="fc-est">Estoque de fama ${fIn('clans', x.id, 'fama', x.fama, 'number')}</label>
-      <div class="fc-row"><span>Já enviado (total)</span><b class="send">${fmt(enviadoDoClan(x.id))}</b></div>
+      <div class="fc-est"><span>Estoque disponível</span><b>${fmt(x.fama)}</b></div>
+      <form class="fc-add" data-prod="${x.id}"><input class="inp" name="qtd" type="text" inputmode="numeric" autocomplete="off" placeholder="Fama produzida" aria-label="Fama produzida pelo ${esc(x.nome)}"><button class="btn sm gold">+ Somar</button></form>
+      <div class="fc-row"><span>Produzido (lançado)</span><b>${fmt(produzidoDoClan(x.id))}</b></div>
+      <div class="fc-row"><span>Já enviado</span><b class="send">${fmt(enviadoDoClan(x.id))}</b></div>
       <div class="fc-row"><span>Membros</span><b>${membrosDe(x.id).length}</b></div>
+      <details class="fc-fix"><summary>Corrigir o total</summary>
+        <form class="fc-add" data-total="${x.id}"><input class="inp" name="qtd" type="text" inputmode="numeric" autocomplete="off" value="${fmt(x.fama)}" aria-label="Novo total do estoque"><button class="btn sm">Salvar total</button></form>
+      </details>
     </article>`).join('')}</div>
     <details class="fama-edit"><summary>Editar nome, sigla e cor dos clãs</summary>
       <div class="tbl-wrap"><table><thead><tr><th>Cor</th><th>Nome do clã</th><th>Sigla</th></tr></thead><tbody>
@@ -535,30 +549,28 @@ pages.fama = () => {
       <label class="fama-mesmo">Mesmo valor para os marcados <input class="inp" id="famaValor" type="text" inputmode="numeric" autocomplete="off" placeholder="ex.: 5.000"></label>
       <button class="btn sm" id="famaAplicar">Aplicar</button></div>
     ${famaResumoHtml()}
-    <div class="tbl-wrap"><table class="fama-tbl"><thead><tr><th><input type="checkbox" id="famaAll" ${todosMarcados ? 'checked' : ''} aria-label="Marcar todos da lista"></th>
-      <th>Membro</th><th>Cargo</th><th class="n">Fama (informada)</th><th>Próximo cargo</th><th class="n">Falta</th><th class="n">Já recebeu</th><th class="n">Enviar agora</th></tr></thead><tbody>
+    <div class="tbl-wrap fama-lista"><table class="fama-tbl"><thead><tr><th><input type="checkbox" id="famaAll" ${todosMarcados ? 'checked' : ''} aria-label="Marcar todos da lista"></th>
+      <th>Membro</th><th class="n">Fama informada</th><th>Próximo cargo</th><th class="n">Já recebeu</th><th class="n">Enviar agora</th></tr></thead><tbody>
     ${linhas.map(l => {
       const m = l.m, cg = cargoById(m.cargoId), on = m.id in S, rec = enviadoPara(m.id);
       return `<tr class="${on ? 'sel' : ''}"><td><input type="checkbox" data-famasel="${m.id}" ${on ? 'checked' : ''} aria-label="Marcar ${esc(m.nome)}"></td>
-        <td><b>${esc(m.nome)}</b>${todos ? `<br><small class="cla-mini">${clanPill(clanById(m.clanId))}</small>` : ''}</td>
-        <td>${cargoPill(cg)}</td>
-        <td class="n">${fmt(m.fama)}<br><small class="muted">${m.famaEm ? 'informada ' + new Date(m.famaEm).toLocaleDateString('pt-BR') : 'não informada ainda'}</small></td>
-        <td>${l.p ? cargoPill(l.p) + ` <span class="muted">${fmt(l.p.fama)}</span>` : `<span class="muted">${cg?.lideranca ? 'Liderança' : 'Cargo máximo'}</span>`}</td>
-        <td class="n">${l.p ? (l.falta ? fmt(l.falta) : '<span style="color:var(--ok)">Pronto ✓</span>') : '—'}</td>
-        <td class="n">${rec ? fmt(rec) : '—'}</td>
+        <td><b>${esc(m.nome)}</b><div class="fm-sub">${cargoPill(cg)}${todos ? ` <small class="cla-mini">${clanPill(clanById(m.clanId))}</small>` : ''}</div></td>
+        <td class="n"><b>${fmt(m.fama)}</b><div class="fm-sub">${m.famaEm ? 'em ' + new Date(m.famaEm).toLocaleDateString('pt-BR') : 'não informou'}</div></td>
+        <td>${l.p ? `${cargoPill(l.p)}<div class="fm-sub">${l.falta ? 'faltam <b>' + fmt(l.falta) + '</b>' : '<span style="color:var(--ok)">pronto ✓</span>'}</div>` : `<span class="muted">${cg?.lideranca ? 'Liderança' : 'Cargo máximo'}</span>`}</td>
+        <td class="n">${rec ? fmt(rec) : '<span class="muted">—</span>'}</td>
         <td class="n"><input class="inp fama-qtd" data-famaqtd="${m.id}" type="text" inputmode="numeric" autocomplete="off" value="${on && S[m.id] ? fmt(S[m.id]) : ''}" placeholder="0" aria-label="Quanto enviar para ${esc(m.nome)}"></td></tr>`;
-    }).join('') || '<tr><td colspan="8" class="empty">Nenhum membro.</td></tr>'}
+    }).join('') || '<tr><td colspan="6" class="empty">Nenhum membro.</td></tr>'}
     </tbody></table></div>
 
-    <h2 class="h-sec">3 · Histórico de envios</h2>
-    <div class="tbl-wrap"><table><thead><tr><th>Data</th>${todos ? '<th>Clã</th>' : ''}<th>Membro</th><th class="n">Fama enviada</th><th>Enviado por</th></tr></thead><tbody>
-    ${histShow.map(e => `<tr><td>${new Date(e.data).toLocaleString('pt-BR')}</td>${todos ? `<td>${clanPill(clanById(e.clanId))}</td>` : ''}<td>${esc(DB.membros.find(m => m.id === e.membroId)?.nome || e.nome || '—')}</td><td class="n send">${fmt(e.qtd)}</td><td class="muted">${esc(e.por || '')}</td></tr>`).join('') || `<tr><td colspan="${todos ? 5 : 4}" class="empty">Nenhum envio registrado ainda.</td></tr>`}
+    <h2 class="h-sec">3 · Histórico</h2>
+    <div class="tabs fama-abas"><button class="${aba === 'envios' ? 'on' : ''}" data-famaaba="envios">Envios para membros (${nE})</button><button class="${aba === 'prod' ? 'on' : ''}" data-famaaba="prod">Produção do clã (${nP})</button></div>
+    ${mst ? '<p class="me-hint">✕ apaga o registro e desfaz o que ele fez no estoque e na fama do membro. Só o admin master vê.</p>' : ''}
+    <div class="tbl-wrap"><table><thead><tr><th>Data</th>${todos ? '<th>Clã</th>' : ''}<th>${aba === 'prod' ? 'O quê' : 'Membro'}</th><th class="n">Fama</th><th>${aba === 'prod' ? 'Lançado por' : 'Enviado por'}</th>${mst ? '<th></th>' : ''}</tr></thead><tbody>
+    ${histRows || `<tr><td colspan="${cols}" class="empty">${aba === 'prod' ? 'Nenhuma produção lançada ainda.' : 'Nenhum envio registrado ainda.'}</td></tr>`}
     </tbody></table></div>
-    ${hist.length > 15 ? `<div style="text-align:center;margin-top:10px"><button class="btn" id="famaHist">${ui.famaHistTudo ? 'Mostrar só os últimos' : `Ver todos os ${hist.length} envios`}</button></div>` : ''}`;
+    ${hist.length > 15 ? `<div style="text-align:center;margin-top:10px"><button class="btn" id="famaHist">${ui.famaHistTudo ? 'Mostrar só os últimos' : `Ver todos os ${hist.length}`}</button></div>` : ''}`;
 };
 
-
-/* ---------- login único: a conta decide se é admin ou membro ---------- */
 // mostra o link de convite para o master copiar e mandar ao membro
 function mostrarLink(user, url) {
   const msg = `Fala ${user}! Crie sua senha do site da MAJESTOSO por este link (vale 7 dias e só funciona uma vez):\n${url}`;
@@ -1361,6 +1373,9 @@ document.addEventListener('click', async e => {
     await baixarContas(); toast(`${data} contas criadas`); render();
   }
   else if (t.id === 'famaLimpar') { ui.famaSel = {}; render(true); }
+  else if (d.famaaba) { ui.famaHistAba = d.famaaba; ui.famaHistTudo = false; render(true); }
+  else if (d.delenvio && isMaster()) apagarEnvio(d.delenvio);
+  else if (d.delprod && isMaster()) apagarProducao(d.delprod);
   else if (t.id === 'famaHist') { ui.famaHistTudo = !ui.famaHistTudo; render(true); }
   else if (t.id === 'famaAplicar') {
     const v = num($('#famaValor')?.value || ''); const S = famaSel();
@@ -1379,6 +1394,36 @@ document.addEventListener('click', async e => {
     DB.membros.forEach(m => { m.ataque = m.defesa = m.conflito = 0; }); save('Pontos zerados'); render();
   }
 });
+
+// admin master apaga um envio errado: devolve ao estoque do clã e tira da fama do membro
+async function apagarEnvio(id) {
+  const e = DB.envios.find(x => x.id === id); if (!e) return;
+  const c = clanById(e.clanId), m = DB.membros.find(x => x.id === e.membroId), q = +e.qtd || 0;
+  if (!await confirmar(`Apagar o envio de ${fmt(q)} de fama para ${m?.nome || e.nome}? Os ${fmt(q)} voltam para o estoque do ${c?.nome || 'clã'} e saem da fama de ${m?.nome || e.nome}.`, 'Apagar envio')) return;
+  if (c) c.fama = (+c.fama || 0) + q;
+  if (m) m.fama = Math.max(0, (+m.fama || 0) - q);
+  DB.envios = DB.envios.filter(x => x.id !== id);
+  save('Envio apagado e desfeito'); render(true);
+}
+// admin master apaga um lançamento de produção (ou correção do total): desfaz a diferença no estoque
+async function apagarProducao(id) {
+  const e = DB.producao.find(x => x.id === id); if (!e) return;
+  const c = clanById(e.clanId), q = +e.qtd || 0;
+  const oq = e.tipo === 'ajuste' ? `a correção do total (${fmt(e.antes)} → ${fmt(e.depois)})` : `a produção de ${fmt(q)}`;
+  if (!await confirmar(`Apagar ${oq}? O estoque do ${c?.nome || 'clã'} ${q >= 0 ? 'perde' : 'ganha'} ${fmt(Math.abs(q))}.`, 'Apagar')) return;
+  if (c) c.fama = Math.max(0, (+c.fama || 0) - q);
+  DB.producao = DB.producao.filter(x => x.id !== id);
+  save('Lançamento apagado e desfeito'); render(true);
+}
+// formata o número enquanto digita (1.000.000) sem tirar o cursor do lugar
+function fmtVivo(t) {
+  const pos = t.selectionStart ?? t.value.length, dig = t.value.slice(0, pos).replace(/[^0-9]/g, '').length;
+  const novo = /[0-9]/.test(t.value) ? fmt(num(t.value)) : '';
+  if (novo === t.value) return;
+  t.value = novo;
+  let i = 0; for (let d = 0; i < novo.length && d < dig; i++) if (/[0-9]/.test(novo[i])) d++;
+  try { t.setSelectionRange(i, i); } catch {}
+}
 
 // registra os envios marcados na tela Fama: tira do estoque do clã, soma na fama do membro e guarda no histórico
 async function enviarFamaSelecionados() {
@@ -1401,6 +1446,7 @@ async function enviarFamaSelecionados() {
 
 document.addEventListener('input', e => {
   const t = e.target;
+  if (t.inputMode === 'numeric' && t.type === 'text') fmtVivo(t);
   if (t.id === 'buscaConta') { ui.contaBusca = t.value; filtrarContas(); }
   else if (t.id === 'rkBusca') { ui.rkBusca = t.value; render(true); }
   else if (t.id === 'famaBusca') { ui.famaBusca = t.value; render(true); }
@@ -1557,6 +1603,21 @@ document.addEventListener('submit', async e => {
     if (novo === meu.nome) { save('Pedido cancelado'); render(); return; }
     DB.pedidos.push({ id: uid(), tipo: 'nick', membroId: meu.id, clanId: meu.clanId, de: meu.nome, para: novo, por: eu.user, criado: Date.now(), status: 'pendente' });
     save('Pedido enviado para os admins'); render(); return;
+  }
+  if (f.dataset.prod && isAdmin()) {
+    const c = clanById(f.dataset.prod), q = num(fd.qtd); if (!c) return;
+    if (!q) return toast('Escreva quanto de fama o clã produziu');
+    const antes = +c.fama || 0; c.fama = antes + q;
+    DB.producao.push({ id: uid(), data: Date.now(), clanId: c.id, tipo: 'soma', qtd: q, antes, depois: c.fama, por: sess().user });
+    save(`+${fmt(q)} no estoque do ${c.nome}`); render(true); return;
+  }
+  if (f.dataset.total && isAdmin()) {
+    const c = clanById(f.dataset.total), v = num(fd.qtd); if (!c) return;
+    const antes = +c.fama || 0; if (v === antes) return toast('O total já é esse');
+    if (!await confirmar(`Mudar o estoque do ${c.nome} de ${fmt(antes)} para ${fmt(v)}? Fica registrado no histórico de produção.`, 'Salvar total')) return;
+    c.fama = v;
+    DB.producao.push({ id: uid(), data: Date.now(), clanId: c.id, tipo: 'ajuste', qtd: v - antes, antes, depois: v, por: sess().user });
+    save('Total do estoque corrigido'); render(true); return;
   }
   if (f.id === 'meFama' && meu) { meu.fama = num(fd.fama); meu.famaEm = Date.now(); save('Fama atualizada'); render(); return; }
   if (f.id === 'meGab' && meu) { meu.gabinete = gabOf(fd.gabinete) ? fd.gabinete : ''; save('Gabinete atualizado'); render(); return; }
