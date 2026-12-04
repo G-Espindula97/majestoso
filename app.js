@@ -493,7 +493,7 @@ function famaPedido() {
 }
 function famaResumoHtml() {
   const p = famaPedido();
-  if (!p.sel.length) return `<div class="fama-resumo" id="famaResumo"><span class="muted">Marque os membros na lista e escreva quanto cada um vai receber.</span></div>`;
+  if (!p.sel.length) return `<div class="fama-resumo" id="famaResumo"><span class="muted">Marque na lista quem vai receber (pode ser você mesmo) e escreva quanto enviar para cada um.</span></div>`;
   const avisos = [
     ...p.semEstoque.map(c => `<span class="fr-err">⚠️ ${esc(c.nome)}: estoque ${fmt(c.fama)}, selecionado ${fmt(p.porCla[c.id])}</span>`),
     ...(p.semValor ? [`<span class="fr-warn">${p.semValor} ${p.semValor > 1 ? 'membros marcados' : 'membro marcado'} sem valor</span>`] : [])];
@@ -553,10 +553,10 @@ function famaTela() {
         <td style="min-width:220px">${fIn('clans', x.id, 'nome', x.nome)}</td><td>${fIn('clans', x.id, 'tag', x.tag, 'text', 'maxlength="4" style="width:70px"')}</td></tr>`).join('')}
       </tbody></table></div></details>
 
-    <h2 class="h-sec">2 · Escolher quem recebe</h2>
-    <div class="bar"><input class="inp search" id="famaBusca" placeholder="Buscar membro…" value="${esc(ui.famaBusca)}">
-      <label class="fama-mesmo">Mesmo valor para os marcados <input class="inp" id="famaValor" type="text" inputmode="numeric" autocomplete="off" placeholder="ex.: 5.000"></label>
-      <button class="btn sm" id="famaAplicar">Aplicar</button></div>
+    <h2 class="h-sec">2 · Enviar fama para membro</h2>
+    <div class="bar"><input class="inp search" id="famaBusca" placeholder="Buscar membro pelo nome…" value="${esc(ui.famaBusca)}">
+      <label class="fama-mesmo">Enviar o mesmo valor a todos os marcados <input class="inp" id="famaValor" type="text" inputmode="numeric" autocomplete="off" placeholder="ex.: 5.000"></label>
+      <button class="btn sm" id="famaAplicar">Usar este valor</button></div>
     ${famaResumoHtml()}
     <div class="tbl-wrap fama-lista"><table class="fama-tbl"><thead><tr><th><input type="checkbox" id="famaAll" ${todosMarcados ? 'checked' : ''} aria-label="Marcar todos da lista"></th>
       <th>Membro</th><th class="n">Fama informada</th><th>Próximo cargo</th><th class="n">Já recebeu</th><th class="n">Enviar agora</th></tr></thead><tbody>
