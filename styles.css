@@ -565,3 +565,7 @@ main.wide{max-width:none;padding-left:clamp(16px,2vw,32px);padding-right:clamp(1
 .fama-tbl input[type=checkbox]{width:18px;height:18px;accent-color:var(--gold);cursor:pointer}
 .fama-qtd{width:110px;text-align:right}
 .btn[disabled]{opacity:.5;cursor:not-allowed}
+.fama-hfiltro{align-items:center}
+.fama-hfiltro input[type=date]{width:auto;color-scheme:dark}
+.fama-soma{margin:0 0 8px;font-size:14px;color:var(--muted)}
+.fama-soma b{color:var(--text)}

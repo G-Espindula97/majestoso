@@ -513,7 +513,17 @@ pages.fama = () => {
     .sort((a, b) => (b.m.id in S) - (a.m.id in S) || (b.falta > 0) - (a.falta > 0) || a.falta - b.falta || a.m.nome.localeCompare(b.m.nome));
   const todosMarcados = linhas.length && linhas.every(l => l.m.id in S);
   const aba = ui.famaHistAba === 'prod' ? 'prod' : 'envios';
-  const hist = (aba === 'prod' ? DB.producao : DB.envios).filter(e => todos || e.clanId === c.id).slice().reverse();
+  // filtro do histórico: período + busca (membro ou quem lançou)
+  const per = ui.famaPer || 'tudo', hb = norm(ui.famaHistBusca || '');
+  const d0 = new Date(); d0.setHours(0, 0, 0, 0); const DIA = 864e5, hoje = d0.getTime();
+  const diaSel = ui.famaDia ? new Date(ui.famaDia + 'T00:00:00').getTime() : hoje;
+  const faixa = { hoje: [hoje, hoje + DIA], ontem: [hoje - DIA, hoje], '7': [hoje - 6 * DIA, hoje + DIA], mes: [new Date(d0.getFullYear(), d0.getMonth(), 1).getTime(), hoje + DIA], dia: [diaSel, diaSel + DIA] }[per];
+  const hist = (aba === 'prod' ? DB.producao : DB.envios).filter(e => (todos || e.clanId === c.id)
+    && (!faixa || (e.data >= faixa[0] && e.data < faixa[1]))
+    && (!hb || norm((DB.membros.find(m => m.id === e.membroId)?.nome || e.nome || '') + ' ' + (e.por || '')).includes(hb))).slice().reverse();
+  const somaHist = hist.reduce((a, e) => a + (aba === 'prod' && e.tipo === 'ajuste' ? 0 : +e.qtd || 0), 0);
+  const nAj = aba === 'prod' ? hist.filter(e => e.tipo === 'ajuste').length : 0;
+  const pers = [['hoje', 'Hoje'], ['ontem', 'Ontem'], ['7', '7 dias'], ['mes', 'Este mês'], ['tudo', 'Tudo'], ['dia', 'Escolher dia']];
   const histShow = ui.famaHistTudo ? hist : hist.slice(0, 15);
   const nE = DB.envios.filter(e => todos || e.clanId === c.id).length, nP = DB.producao.filter(e => todos || e.clanId === c.id).length;
   const dt = d => new Date(d).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -564,9 +574,13 @@ pages.fama = () => {
 
     <h2 class="h-sec">3 · Histórico</h2>
     <div class="tabs fama-abas"><button class="${aba === 'envios' ? 'on' : ''}" data-famaaba="envios">Envios para membros (${nE})</button><button class="${aba === 'prod' ? 'on' : ''}" data-famaaba="prod">Produção do clã (${nP})</button></div>
+    <div class="bar fama-hfiltro"><div class="tabs">${pers.map(([v, l]) => `<button class="${per === v ? 'on' : ''}" data-famaper="${v}">${l}</button>`).join('')}</div>
+      ${per === 'dia' ? `<input class="inp" type="date" id="famaDia" value="${esc(ui.famaDia || new Date(hoje - d0.getTimezoneOffset() * 6e4).toISOString().slice(0, 10))}" aria-label="Dia">` : ''}
+      <input class="inp search" id="famaHistBusca" placeholder="${aba === 'prod' ? 'Buscar quem lançou…' : 'Buscar nome…'}" value="${esc(ui.famaHistBusca || '')}"></div>
+    <div class="fama-soma"><b>${hist.length}</b> ${aba === 'prod' ? (hist.length === 1 ? 'lançamento' : 'lançamentos') : (hist.length === 1 ? 'envio' : 'envios')} no período · ${aba === 'prod' ? 'fama produzida' : 'fama enviada'}: <b class="send">${aba === 'prod' ? '+' : ''}${fmt(somaHist)}</b>${nAj ? ` <span class="muted">(${nAj} ${nAj > 1 ? 'correções' : 'correção'} do total fora da soma)</span>` : ''}</div>
     ${mst ? '<p class="me-hint">✕ apaga o registro e desfaz o que ele fez no estoque e na fama do membro. Só o admin master vê.</p>' : ''}
     <div class="tbl-wrap"><table><thead><tr><th>Data</th>${todos ? '<th>Clã</th>' : ''}<th>${aba === 'prod' ? 'O quê' : 'Membro'}</th><th class="n">Fama</th><th>${aba === 'prod' ? 'Lançado por' : 'Enviado por'}</th>${mst ? '<th></th>' : ''}</tr></thead><tbody>
-    ${histRows || `<tr><td colspan="${cols}" class="empty">${aba === 'prod' ? 'Nenhuma produção lançada ainda.' : 'Nenhum envio registrado ainda.'}</td></tr>`}
+    ${histRows || `<tr><td colspan="${cols}" class="empty">${aba === 'prod' ? 'Nenhuma produção lançada' : 'Nenhum envio registrado'} ${per === 'tudo' && !hb ? 'ainda' : 'nesse filtro'}.</td></tr>`}
     </tbody></table></div>
     ${hist.length > 15 ? `<div style="text-align:center;margin-top:10px"><button class="btn" id="famaHist">${ui.famaHistTudo ? 'Mostrar só os últimos' : `Ver todos os ${hist.length}`}</button></div>` : ''}`;
 };
@@ -1373,6 +1387,7 @@ document.addEventListener('click', async e => {
     await baixarContas(); toast(`${data} contas criadas`); render();
   }
   else if (t.id === 'famaLimpar') { ui.famaSel = {}; render(true); }
+  else if (d.famaper) { ui.famaPer = d.famaper; ui.famaHistTudo = false; render(true); }
   else if (d.famaaba) { ui.famaHistAba = d.famaaba; ui.famaHistTudo = false; render(true); }
   else if (d.delenvio && isMaster()) apagarEnvio(d.delenvio);
   else if (d.delprod && isMaster()) apagarProducao(d.delprod);
@@ -1450,6 +1465,7 @@ document.addEventListener('input', e => {
   if (t.id === 'buscaConta') { ui.contaBusca = t.value; filtrarContas(); }
   else if (t.id === 'rkBusca') { ui.rkBusca = t.value; render(true); }
   else if (t.id === 'famaBusca') { ui.famaBusca = t.value; render(true); }
+  else if (t.id === 'famaHistBusca') { ui.famaHistBusca = t.value; render(true); }
   else if (t.dataset.famaqtd) { // valor digitado já marca o membro
     const S = famaSel(), id = t.dataset.famaqtd, v = num(t.value);
     if (v || id in S) S[id] = v;
@@ -1470,6 +1486,7 @@ document.addEventListener('change', e => {
     }).catch(() => { t.checked = !t.checked; toast('Não deu para salvar. Tente de novo.'); }).finally(() => { t.disabled = false; });
     return;
   }
+  if (t.id === 'famaDia') { ui.famaDia = t.value; render(true); return; }
   if (t.id === 'filtroConta') { ui.contaFiltro = t.value; filtrarContas(); return; }
   if (t.dataset.famasel) { const S = famaSel(); if (t.checked) S[t.dataset.famasel] = S[t.dataset.famasel] || 0; else delete S[t.dataset.famasel]; render(true); return; }
   if (t.id === 'famaAll') {
