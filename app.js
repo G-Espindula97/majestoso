@@ -361,9 +361,9 @@ pages.inicio = () => {
   <h2 class="h-sec">Top méritos · 3 clãs</h2>
   ${topMeritos()}
 
-  ${(() => { const av = meusAvisos().slice(0, 3), l = lidos(); return `<h2 class="h-sec">Últimos avisos</h2>
+  ${isAdmin() ? (() => { const av = meusAvisos().slice(0, 3), l = lidos(); return `<h2 class="h-sec">Últimos avisos</h2>
   ${av.length ? `<div class="avisos">${av.map(a => avisoCard(a, !l.has(a.id))).join('')}</div>` : '<div class="note">Nenhum aviso por aqui ainda.</div>'}
-  <div style="text-align:center;margin-top:10px"><a class="btn" href="#/avisos">Ver todos os avisos →</a></div>`; })()}
+  <div style="text-align:center;margin-top:10px"><a class="btn" href="#/avisos">Ver todos os avisos →</a></div>`; })() : ''}
   ${(() => { const ev = proximosEventos().slice(0, 3); return `<h2 class="h-sec">Próximos eventos</h2>
   <div class="eventos">${ev.map(eventoItem).join('') || '<div class="note">Nenhum evento marcado.</div>'}</div>
   <div style="text-align:center;margin-top:10px"><a class="btn" href="#/calendario">Abrir calendário →</a></div>`; })()}
@@ -841,7 +841,7 @@ pages.conta = () => {
     </div>`;
 };
 // admin vê todos; membro vê os gerais (todos os clãs) e os do próprio clã
-const meusAvisos = () => (DB.avisos || []).filter(a => a.clanId === '*' || podeVer(a.clanId)).sort((a, b) => b.criado - a.criado);
+const meusAvisos = () => !isAdmin() ? [] : (DB.avisos || []).filter(a => a.clanId === '*' || podeVer(a.clanId)).sort((a, b) => b.criado - a.criado);
 const lidosKey = () => 'majestoso:lidos:' + (sess()?.user || '').toLowerCase();
 function lidos() { try { return new Set(JSON.parse(localStorage.getItem(lidosKey()) || '[]')); } catch (e) { return new Set(); } }
 function marcarLidos(ids) { const s = lidos(); ids.forEach(i => s.add(i)); try { localStorage.setItem(lidosKey(), JSON.stringify([...s])); } catch (e) {} }
@@ -864,6 +864,7 @@ function avisoCard(a, novo) {
 }
 
 pages.avisos = () => {
+  if (!isAdmin()) { location.hash = '#/inicio'; return pages.inicio(); }
   const l = lidos();
   const todos = meusAvisos();
   const lista = ui.avTipo === '*' ? todos : todos.filter(a => a.tipo === ui.avTipo);
@@ -926,7 +927,7 @@ pages.calendario = () => {
   const [ya, mo, da] = ui.calDia.split('-');
   const prox = proximosEventos().slice(0, 8);
   return `<h1 class="h-page">Calendário</h1>
-    <p class="sub">Eventos marcados da aliança${isAdmin() ? '' : ' e do seu clã'}. Para alertas urgentes, use os Avisos.</p>
+    <p class="sub">Eventos marcados da aliança${isAdmin() ? '' : ' e do seu clã'}.${isAdmin() ? ' Para alertas urgentes, use os Avisos.' : ''}</p>
     <div class="cal-wrap">
       <section class="card cal">
         <div class="cal-top"><button class="btn sm" data-calnav="-1" aria-label="Mês anterior">‹</button>
@@ -1267,7 +1268,7 @@ function render(keepFocus) {
   const nav = $('#nav');
   const menu = s && r !== 'aceite';
   nav.hidden = !menu; $('#menuBtn').hidden = !menu;
-  $('#navAdmin').hidden = !isAdmin();
+  $('#navAdmin').hidden = !isAdmin(); $('#navAvisos').hidden = !isAdmin();
   nav.querySelectorAll('a').forEach(a => a.classList.toggle('on', a.dataset.r === r));
   const c = s && clanById(s.clanId);
   $('#navCtx').innerHTML = !s || isAdmin() || !c ? ''
@@ -1275,7 +1276,7 @@ function render(keepFocus) {
   // abrir a página de avisos marca os visíveis como lidos (o destaque "Novo" fica até sair)
   if (r === 'avisos') marcarLidos(meusAvisos().map(a => a.id));
   const n = s ? naoLidos().length : 0;
-  $('#bell').hidden = !s;
+  $('#bell').hidden = !s || !isAdmin();
   $('#bellN').hidden = !n; $('#bellN').textContent = n > 9 ? '9+' : n;
   $('#bell').setAttribute('aria-label', n ? `Avisos: ${n} novo(s)` : 'Avisos');
   aplicarGuerra(s);
