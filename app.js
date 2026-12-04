@@ -896,7 +896,8 @@ function avisosTela() {
   const filtros = [['*', 'Todos', '🔔'], ...Object.entries(TIPOS).map(([k, t]) => [k, t.nome, t.ic])];
   const pad = new Date(Date.now() + 864e5); pad.setMinutes(0, 0, 0);
   const local = new Date(pad - pad.getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
-  return `<p class="sub">Publique avisos de guerra, eventos e cybers. Eles chegam no sino 🔔 e no celular de quem tem notificação ligada.</p>
+  return `<p class="sub">Publique avisos de guerra, eventos e cybers.</p>
+    <div class="note">📲 <b>Os membros receberão estes avisos como notificação no celular</b> (quem ativou as notificações em Minha conta) e também no sino 🔔 do site. Se escolher um clã em <b>Para</b>, só os membros daquele clã recebem.</div>
     ${guerraCard()}
     ${isAdmin() ? `<form class="card aviso-form" id="addAviso">
       <h3 class="h-card">Novo aviso</h3>
@@ -907,7 +908,7 @@ function avisosTela() {
       </div>
       <label class="full">Título<input class="inp" name="titulo" required maxlength="80" placeholder="Ex.: Guerra contra o clã X — todos online!"></label>
       <label class="full">Mensagem<textarea class="inp" name="texto" rows="3" maxlength="600" placeholder="Detalhes, estratégia, onde se reunir…"></textarea></label>
-      <button class="btn gold">📣 Publicar aviso</button>
+      <button class="btn gold">📣 Publicar e notificar os membros</button>
     </form>` : ''}
     <div class="bar"><div class="tabs">${filtros.map(([k, n, ic]) => `<button data-avtipo="${k}" class="${ui.avTipo === k ? 'on' : ''}">${ic} ${n} <small>${cont(k)}</small></button>`).join('')}</div>
       ${isAdmin() && lista.length > 1 ? `<button class="btn sm red" style="margin-left:auto" data-limpaavisos="${ui.avTipo}">🗑️ Apagar ${ui.avTipo === '*' ? 'todos' : 'todos de ' + TIPOS[ui.avTipo].nome} (${lista.length})</button>` : ''}</div>
