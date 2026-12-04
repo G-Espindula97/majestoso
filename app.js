@@ -329,7 +329,6 @@ pages.inicio = () => {
   const lideres = ms.filter(m => cargoById(m.cargoId)?.lideranca).sort((a, b) => cargoById(a.cargoId).ordem - cargoById(b.cargoId).ordem).slice(0, 6);
   const plano = planoFama(c);
   const perto = plano.linhas.filter(l => l.p).sort((a, b) => a.falta - b.falta).slice(0, 5);
-  const usado = (+c.fama || 0) ? Math.min(100, plano.envio / c.fama * 100) : 0;
 
   const pend = isAdmin() ? DB.pedidos.filter(p => p.status === 'pendente').length : 0;
   return `
@@ -387,9 +386,8 @@ pages.inicio = () => {
       <h3 class="h-card">Fama ${todos ? 'dos clãs' : 'do clã'} <span class="pill lead">liderança</span></h3>
       <div class="fama-box">
         <div><span>Estoque</span><b>${fmt(c.fama)}</b></div>
-        <div><span>Comprometido</span><b style="color:var(--ok)">${fmt(plano.envio)}</b></div>
+        <div><span>Já enviado</span><b style="color:var(--ok)">${fmt(enviadoDoClan(c.id))}</b></div>
       </div>
-      <div class="prog wide"><i style="width:${usado.toFixed(0)}%"></i></div>
       <div class="h-mini">Mais perto de subir de cargo</div>
       ${perto.length ? `<ul class="near">${perto.map(l => `<li><b>${esc(l.m.nome)}</b><span>${l.falta ? 'faltam ' + fmt(l.falta) : '<span style="color:var(--ok)">pronto ✓</span>'} → ${esc(l.p.nome)}</span></li>`).join('')}</ul>` : '<p class="muted">Ninguém na escada de promoção.</p>'}
       <a class="lnk" href="#/fama">Ver fama de todos →</a>
@@ -482,40 +480,83 @@ function blocoLideranca(c) {
     </article>`).join('')}</div>` : '<div class="note">Nenhum cargo de liderança definido ainda.</div>'}`;
 }
 
+/* Fama: estoque dos clãs + a liderança escolhe os membros e quanto enviar + histórico (tudo numa tela) */
+const famaSel = () => (ui.famaSel = ui.famaSel || {}); // { membroId: quantidade }
+const enviadoPara = id => DB.envios.filter(e => e.membroId === id).reduce((a, e) => a + (+e.qtd || 0), 0);
+const enviadoDoClan = id => DB.envios.filter(e => id === '*' || e.clanId === id).reduce((a, e) => a + (+e.qtd || 0), 0);
+function famaPedido() {
+  const sel = Object.entries(famaSel()).map(([id, q]) => ({ m: DB.membros.find(x => x.id === id), q: +q || 0 })).filter(x => x.m);
+  const porCla = {}; sel.forEach(x => { porCla[x.m.clanId] = (porCla[x.m.clanId] || 0) + x.q; });
+  const semEstoque = DB.clans.filter(c => (porCla[c.id] || 0) > (+c.fama || 0));
+  return { sel, porCla, semEstoque, total: sel.reduce((a, x) => a + x.q, 0), semValor: sel.filter(x => !x.q).length };
+}
+function famaResumoHtml() {
+  const p = famaPedido();
+  if (!p.sel.length) return `<div class="fama-resumo" id="famaResumo"><span class="muted">Marque os membros na lista e escreva quanto cada um vai receber.</span></div>`;
+  const avisos = [
+    ...p.semEstoque.map(c => `<span class="fr-err">⚠️ ${esc(c.nome)}: estoque ${fmt(c.fama)}, selecionado ${fmt(p.porCla[c.id])}</span>`),
+    ...(p.semValor ? [`<span class="fr-warn">${p.semValor} ${p.semValor > 1 ? 'membros marcados' : 'membro marcado'} sem valor</span>`] : [])];
+  const ok = p.total > 0 && !p.semEstoque.length && !p.semValor;
+  return `<div class="fama-resumo on" id="famaResumo">
+    <span><b>${p.sel.length}</b> ${p.sel.length > 1 ? 'membros' : 'membro'} · total <b class="send">${fmt(p.total)}</b> de fama</span>
+    ${avisos.join('')}
+    <span class="fr-btns"><button class="btn sm" id="famaLimpar">Limpar</button><button class="btn sm gold" id="famaEnviar" ${ok ? '' : 'disabled'}>Registrar envio</button></span></div>`;
+}
 pages.fama = () => {
   if (!isAdmin()) { location.hash = '#/inicio'; return pages.inicio(); }
-  const c = ctxClan();
-  const p = planoFama(c);
-  const adm = isAdmin();
-  const q = norm(ui.famaBusca);
-  const linhas = p.linhas
+  const c = ctxClan(), todos = c.id === '*';
+  const clas = todos ? DB.clans : [c];
+  const q = norm(ui.famaBusca), S = famaSel();
+  const linhas = planoFama(c).linhas
     .filter(l => !q || norm(l.m.nome).includes(q))
-    .sort((a, b) => (b.falta > 0) - (a.falta > 0) || a.falta - b.falta || a.m.nome.localeCompare(b.m.nome));
-  const todos = c.id === '*';
+    .sort((a, b) => (b.m.id in S) - (a.m.id in S) || (b.falta > 0) - (a.falta > 0) || a.falta - b.falta || a.m.nome.localeCompare(b.m.nome));
+  const todosMarcados = linhas.length && linhas.every(l => l.m.id in S);
+  const hist = DB.envios.filter(e => todos || e.clanId === c.id).slice().reverse();
+  const histShow = ui.famaHistTudo ? hist : hist.slice(0, 15);
   return `<h1 class="h-page">Fama</h1>
     <div class="bar filtro-bar">${filtroBar()}</div>
-    <p class="sub">Estoque de fama ${todos ? 'dos <b>três clãs</b> (cada clã com o seu estoque)' : `do clã <b style="color:${esc(c.cor)}">${esc(c.nome)}</b>`} e quanto cada membro precisa para subir de cargo: quanto o clã envia e quanto o membro precisa conseguir por conta própria.</p>
-    <div class="stats" style="margin-top:0">
-      <div class="stat"><div class="k">Estoque ${todos ? 'dos clãs' : 'do clã'}</div><div class="v">${fmt(c.fama)}</div></div>
-      <div class="stat"><div class="k">Falta (todos)</div><div class="v cfl">${fmt(p.falta)}</div></div>
-      <div class="stat"><div class="k">Clã vai enviar</div><div class="v" style="color:var(--ok)">${fmt(p.envio)}</div></div>
-      <div class="stat"><div class="k">Membros precisam conseguir</div><div class="v" style="color:var(--warn)">${fmt(p.precisa)}</div></div>
-    </div>
-    <div class="note" style="margin-top:16px">O clã cobre até <b>${+c.ajuda || 0}%</b> do que falta para cada membro, priorizando quem está mais perto de subir, até acabar o estoque. O restante aparece em <b style="color:var(--warn)">Precisa conseguir</b>: quando o membro juntar esse valor, o clã envia a parte dele.</div>
-    <div class="bar"><input class="inp search" id="famaBusca" placeholder="Buscar membro…" value="${esc(ui.famaBusca)}"></div>
-    <div class="tbl-wrap"><table><thead><tr><th>Membro</th><th>Cargo atual</th><th class="n">Fama</th><th>Próximo cargo</th><th>Progresso</th><th class="n">Falta</th><th class="n">Clã envia</th><th class="n">Precisa conseguir</th>${adm ? '<th></th>' : ''}</tr></thead><tbody>
+    <p class="sub">Cada membro informa a própria fama em <b>Minha conta</b>. Aqui a liderança vê o estoque do clã, escolhe quem vai receber e quanto, e o envio fica registrado no histórico.</p>
+
+    <h2 class="h-sec">1 · Estoque ${todos ? 'dos clãs' : 'do clã'}</h2>
+    <div class="fama-cards">${clas.map(x => `<article class="card fama-card" style="--c:${esc(x.cor)}">
+      <div class="clan-head">${emblem(x)}<div><div class="clan-tag">Clã ${esc(x.tag)}</div><div class="clan-name">${esc(x.nome)}</div></div></div>
+      <label class="fc-est">Estoque de fama ${fIn('clans', x.id, 'fama', x.fama, 'number')}</label>
+      <div class="fc-row"><span>Já enviado (total)</span><b class="send">${fmt(enviadoDoClan(x.id))}</b></div>
+      <div class="fc-row"><span>Membros</span><b>${membrosDe(x.id).length}</b></div>
+    </article>`).join('')}</div>
+    <details class="fama-edit"><summary>Editar nome, sigla e cor dos clãs</summary>
+      <div class="tbl-wrap"><table><thead><tr><th>Cor</th><th>Nome do clã</th><th>Sigla</th></tr></thead><tbody>
+      ${DB.clans.map(x => `<tr><td><input type="color" data-ent="clans" data-id="${x.id}" data-f="cor" value="${esc(x.cor)}" aria-label="Cor"></td>
+        <td style="min-width:220px">${fIn('clans', x.id, 'nome', x.nome)}</td><td>${fIn('clans', x.id, 'tag', x.tag, 'text', 'maxlength="4" style="width:70px"')}</td></tr>`).join('')}
+      </tbody></table></div></details>
+
+    <h2 class="h-sec">2 · Escolher quem recebe</h2>
+    <div class="bar"><input class="inp search" id="famaBusca" placeholder="Buscar membro…" value="${esc(ui.famaBusca)}">
+      <label class="fama-mesmo">Mesmo valor para os marcados <input class="inp" id="famaValor" type="text" inputmode="numeric" autocomplete="off" placeholder="ex.: 5.000"></label>
+      <button class="btn sm" id="famaAplicar">Aplicar</button></div>
+    ${famaResumoHtml()}
+    <div class="tbl-wrap"><table class="fama-tbl"><thead><tr><th><input type="checkbox" id="famaAll" ${todosMarcados ? 'checked' : ''} aria-label="Marcar todos da lista"></th>
+      <th>Membro</th><th>Cargo</th><th class="n">Fama (informada)</th><th>Próximo cargo</th><th class="n">Falta</th><th class="n">Já recebeu</th><th class="n">Enviar agora</th></tr></thead><tbody>
     ${linhas.map(l => {
-      const cg = cargoById(l.m.cargoId);
-      const base = cg && !cg.lideranca ? cg.fama : 0;
-      const pr = l.p ? Math.min(100, Math.max(0, ((+l.m.fama || 0) - base) / Math.max(1, l.p.fama - base) * 100)) : 100;
-      return `<tr><td><b>${esc(l.m.nome)}</b>${todos ? `<br><small class="cla-mini">${clanPill(clanById(l.m.clanId))}</small>` : ''}</td><td>${cargoPill(cg)}</td><td class="n">${fmt(l.m.fama)}</td>
+      const m = l.m, cg = cargoById(m.cargoId), on = m.id in S, rec = enviadoPara(m.id);
+      return `<tr class="${on ? 'sel' : ''}"><td><input type="checkbox" data-famasel="${m.id}" ${on ? 'checked' : ''} aria-label="Marcar ${esc(m.nome)}"></td>
+        <td><b>${esc(m.nome)}</b>${todos ? `<br><small class="cla-mini">${clanPill(clanById(m.clanId))}</small>` : ''}</td>
+        <td>${cargoPill(cg)}</td>
+        <td class="n">${fmt(m.fama)}<br><small class="muted">${m.famaEm ? 'informada ' + new Date(m.famaEm).toLocaleDateString('pt-BR') : 'não informada ainda'}</small></td>
         <td>${l.p ? cargoPill(l.p) + ` <span class="muted">${fmt(l.p.fama)}</span>` : `<span class="muted">${cg?.lideranca ? 'Liderança' : 'Cargo máximo'}</span>`}</td>
-        <td><div class="prog ${l.p && l.falta === 0 ? 'done' : ''}"><i style="width:${pr.toFixed(0)}%"></i></div></td>
-        <td class="n">${l.p ? fmt(l.falta) : '—'}</td><td class="n send">${l.envio ? fmt(l.envio) : '—'}</td><td class="n need">${l.precisa ? fmt(l.precisa) : (l.p && l.falta === 0 ? '<span style="color:var(--ok)">Pronto ✓</span>' : '—')}</td>
-        ${adm ? `<td>${l.envio ? `<button class="btn sm gold" data-enviar="${l.m.id}" data-qtd="${l.envio}">Enviar ${fmt(l.envio)}</button>` : ''}</td>` : ''}</tr>`;
-    }).join('') || `<tr><td colspan="9" class="empty">Nenhum membro.</td></tr>`}
-    </tbody></table></div>`;
+        <td class="n">${l.p ? (l.falta ? fmt(l.falta) : '<span style="color:var(--ok)">Pronto ✓</span>') : '—'}</td>
+        <td class="n">${rec ? fmt(rec) : '—'}</td>
+        <td class="n"><input class="inp fama-qtd" data-famaqtd="${m.id}" type="text" inputmode="numeric" autocomplete="off" value="${on && S[m.id] ? fmt(S[m.id]) : ''}" placeholder="0" aria-label="Quanto enviar para ${esc(m.nome)}"></td></tr>`;
+    }).join('') || '<tr><td colspan="8" class="empty">Nenhum membro.</td></tr>'}
+    </tbody></table></div>
+
+    <h2 class="h-sec">3 · Histórico de envios</h2>
+    <div class="tbl-wrap"><table><thead><tr><th>Data</th>${todos ? '<th>Clã</th>' : ''}<th>Membro</th><th class="n">Fama enviada</th><th>Enviado por</th></tr></thead><tbody>
+    ${histShow.map(e => `<tr><td>${new Date(e.data).toLocaleString('pt-BR')}</td>${todos ? `<td>${clanPill(clanById(e.clanId))}</td>` : ''}<td>${esc(DB.membros.find(m => m.id === e.membroId)?.nome || e.nome || '—')}</td><td class="n send">${fmt(e.qtd)}</td><td class="muted">${esc(e.por || '')}</td></tr>`).join('') || `<tr><td colspan="${todos ? 5 : 4}" class="empty">Nenhum envio registrado ainda.</td></tr>`}
+    </tbody></table></div>
+    ${hist.length > 15 ? `<div style="text-align:center;margin-top:10px"><button class="btn" id="famaHist">${ui.famaHistTudo ? 'Mostrar só os últimos' : `Ver todos os ${hist.length} envios`}</button></div>` : ''}`;
 };
+
 
 /* ---------- login único: a conta decide se é admin ou membro ---------- */
 // mostra o link de convite para o master copiar e mandar ao membro
@@ -582,10 +623,10 @@ pages.login = () => {
 pages.admin = () => {
   if (!isAdmin()) { location.hash = '#/inicio'; return pages.inicio(); }
   const np = DB.pedidos.filter(p => p.status === 'pendente').length;
-  const tabs = [['membros', 'Membros & pontos'], ['pedidos', `Pedidos${np ? ` <span class="tab-n">${np}</span>` : ''}`], ...(isMaster() ? [['contas', 'Contas de acesso']] : []), ['clas', 'Clãs & estoque'], ['cargos', 'Cargos'], ['envios', 'Envios de fama'], ['dados', 'Backup']];
+  const tabs = [['membros', 'Membros & pontos'], ['pedidos', `Pedidos${np ? ` <span class="tab-n">${np}</span>` : ''}`], ...(isMaster() ? [['contas', 'Contas de acesso']] : []), ['cargos', 'Cargos'], ['dados', 'Backup']];
   return `<div class="adm-head"><div><h1 class="h-page">Área do Admin</h1><p class="sub" style="margin:0">Logado como <b>${esc(sess().user)}</b>. Alterações são salvas automaticamente.</p></div></div>
     <div class="bar"><div class="tabs">${tabs.map(([v, l]) => `<button data-admtab="${v}" class="${ui.admTab === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
-    <div class="adm ${['membros', 'contas'].includes(ui.admTab) ? '' : 'compact'}">${(ui.admTab === 'contas' && !isMaster() ? admin.membros : admin[ui.admTab])()}</div>`;
+    <div class="adm ${['membros', 'contas'].includes(ui.admTab) ? '' : 'compact'}">${(admin[ui.admTab] && (ui.admTab !== 'contas' || isMaster()) ? admin[ui.admTab] : admin.membros)()}</div>`;
 };
 
 const cargoOpts = sel => DB.cargos.slice().sort((a, b) => a.ordem - b.ordem).map(c => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.icone || '')} ${esc(c.nome)}</option>`).join('');
@@ -651,14 +692,6 @@ const admin = {
       <td style="text-align:right;white-space:nowrap">${p.status === 'pendente' ? `<button class="btn sm gold" data-aprovar="${p.id}">Aprovar</button> <button class="btn sm red" data-recusar="${p.id}">Recusar</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">Nenhum pedido.</td></tr>'}
     </tbody></table></div>`;
   },
-  clas() {
-    return `<div class="note">O <b>estoque de fama</b> é o que o clã guarda para ajudar os membros e a <b>% de ajuda</b> define quanto do que falta o clã cobre.</div>
-    <div class="tbl-wrap"><table><thead><tr><th>Cor</th><th>Nome do clã</th><th>Sigla</th><th class="n">Estoque de fama</th><th class="n">% ajuda</th></tr></thead><tbody>
-    ${DB.clans.map(c => `<tr><td><input type="color" data-ent="clans" data-id="${c.id}" data-f="cor" value="${esc(c.cor)}"></td>
-      <td style="min-width:220px">${fIn('clans', c.id, 'nome', c.nome)}</td><td>${fIn('clans', c.id, 'tag', c.tag, 'text', 'maxlength="4" style="width:70px"')}</td>
-      <td>${fIn('clans', c.id, 'fama', c.fama, 'number', 'style="width:140px"')}</td><td>${fIn('clans', c.id, 'ajuda', c.ajuda, 'number', 'max="100" style="width:80px"')}</td></tr>`).join('')}
-    </tbody></table></div>`;
-  },
   cargos() {
     const cs = DB.cargos.slice().sort((a, b) => a.ordem - b.ordem);
     return `<div class="note"><b>Liderança</b> marca os cargos que aparecem na página de Liderança (não sobem por fama). Os demais formam a escada de promoção, em ordem de <b>fama necessária</b>.</div>
@@ -673,16 +706,6 @@ const admin = {
       <td><input type="checkbox" data-ent="cargos" data-id="${c.id}" data-f="lideranca" ${c.lideranca ? 'checked' : ''} aria-label="Liderança"></td>
       <td class="n">${DB.membros.filter(m => m.cargoId === c.id).length}</td>
       <td><button class="btn sm red" data-del="cargos" data-id="${c.id}" title="Remover">✕</button></td></tr>`).join('')}
-    </tbody></table></div>`;
-  },
-  envios() {
-    const ms = DB.membros.slice().sort((a, b) => a.nome.localeCompare(b.nome));
-    return `<div class="note">Registrar um envio <b>tira do estoque do clã</b> e <b>soma na fama do membro</b>. Na página <b>Fama</b> há botões de envio com o valor sugerido.</div>
-    <form class="form-row" id="addEnvio"><label style="flex:1;min-width:220px">Membro<select class="sel" name="membroId" required>${ms.map(m => `<option value="${m.id}">${esc(m.nome)} — ${esc(clanById(m.clanId)?.tag || '')}</option>`).join('')}</select></label>
-      <label>Quantidade<input class="inp" name="qtd" type="text" inputmode="numeric" autocomplete="off" required></label>
-      <button class="btn gold">Registrar envio</button></form>
-    <div class="tbl-wrap"><table><thead><tr><th>Data</th><th>Clã</th><th>Membro</th><th class="n">Fama enviada</th><th>Por</th></tr></thead><tbody>
-    ${DB.envios.slice().reverse().map(e => `<tr><td>${new Date(e.data).toLocaleString('pt-BR')}</td><td>${clanPill(clanById(e.clanId))}</td><td>${esc(DB.membros.find(m => m.id === e.membroId)?.nome || e.nome || '—')}</td><td class="n send">${fmt(e.qtd)}</td><td class="muted">${esc(e.por || '')}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">Nenhum envio registrado.</td></tr>'}
     </tbody></table></div>`;
   },
   contas() {
@@ -1337,11 +1360,15 @@ document.addEventListener('click', async e => {
     if (error) { t.disabled = false; return toast('Não deu para criar: ' + error.message); }
     await baixarContas(); toast(`${data} contas criadas`); render();
   }
-  else if (d.enviar && isAdmin()) {
-    const m = DB.membros.find(x => x.id === d.enviar);
-    const v = prompt(`Quanto de fama enviar para ${m.nome}?`, d.qtd);
-    if (v !== null) registrarEnvio(m, num(v));
+  else if (t.id === 'famaLimpar') { ui.famaSel = {}; render(true); }
+  else if (t.id === 'famaHist') { ui.famaHistTudo = !ui.famaHistTudo; render(true); }
+  else if (t.id === 'famaAplicar') {
+    const v = num($('#famaValor')?.value || ''); const S = famaSel();
+    if (!Object.keys(S).length) return toast('Marque os membros primeiro');
+    if (!v) return toast('Escreva o valor');
+    Object.keys(S).forEach(id => { S[id] = v; }); render(true);
   }
+  else if (t.id === 'famaEnviar' && isAdmin()) enviarFamaSelecionados();
   else if (t.id === 'exportar') {
     const blob = new Blob([JSON.stringify(DB, null, 1)], { type: 'application/json' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
@@ -1353,14 +1380,23 @@ document.addEventListener('click', async e => {
   }
 });
 
-function registrarEnvio(m, qtd) {
-  const c = m && clanById(m.clanId);
-  if (!c) return toast('Membro sem clã');
-  if (!qtd) return toast('Quantidade inválida');
-  if (qtd > (+c.fama || 0)) return toast(`Estoque insuficiente (${fmt(c.fama)})`);
-  c.fama = (+c.fama || 0) - qtd; m.fama = (+m.fama || 0) + qtd;
-  DB.envios.push({ id: uid(), data: Date.now(), clanId: c.id, membroId: m.id, nome: m.nome, qtd, por: sess().user });
-  save(`Enviado ${fmt(qtd)} de fama para ${m.nome}`); render();
+// registra os envios marcados na tela Fama: tira do estoque do clã, soma na fama do membro e guarda no histórico
+async function enviarFamaSelecionados() {
+  const p = famaPedido();
+  if (!p.sel.length || !p.total) return toast('Marque os membros e escreva quanto enviar');
+  if (p.semValor) return toast('Tem membro marcado sem valor');
+  if (p.semEstoque.length) return toast('Estoque insuficiente em ' + p.semEstoque.map(c => c.nome).join(', '));
+  const lista = p.sel.slice(0, 8).map(x => x.m.nome + ': ' + fmt(x.q)).join(' · ') + (p.sel.length > 8 ? ' · … e mais ' + (p.sel.length - 8) : '');
+  if (!await confirmar(`Registrar o envio de ${fmt(p.total)} de fama para ${p.sel.length} ${p.sel.length > 1 ? 'membros' : 'membro'}? (${lista}). Sai do estoque do clã e soma na fama de cada um.`, 'Registrar envio')) return;
+  const agora = Date.now(), por = sess().user;
+  p.sel.forEach(({ m, q }) => {
+    const c = clanById(m.clanId); if (!c) return;
+    const antes = +m.fama || 0;
+    c.fama = (+c.fama || 0) - q; m.fama = antes + q;
+    DB.envios.push({ id: uid(), data: agora, clanId: c.id, membroId: m.id, nome: m.nome, qtd: q, famaAntes: antes, por });
+  });
+  ui.famaSel = {};
+  save(`Envio registrado: ${fmt(p.total)} de fama para ${p.sel.length} ${p.sel.length > 1 ? 'membros' : 'membro'}`); render();
 }
 
 document.addEventListener('input', e => {
@@ -1368,6 +1404,12 @@ document.addEventListener('input', e => {
   if (t.id === 'buscaConta') { ui.contaBusca = t.value; filtrarContas(); }
   else if (t.id === 'rkBusca') { ui.rkBusca = t.value; render(true); }
   else if (t.id === 'famaBusca') { ui.famaBusca = t.value; render(true); }
+  else if (t.dataset.famaqtd) { // valor digitado já marca o membro
+    const S = famaSel(), id = t.dataset.famaqtd, v = num(t.value);
+    if (v || id in S) S[id] = v;
+    const ck = document.querySelector(`[data-famasel="${id}"]`); if (ck) { ck.checked = id in S; ck.closest('tr')?.classList.toggle('sel', id in S); }
+    const r = $('#famaResumo'); if (r) r.outerHTML = famaResumoHtml();
+  }
   else if (t.id === 'admBusca') { ui.admBusca = t.value; render(true); }
 });
 
@@ -1383,6 +1425,12 @@ document.addEventListener('change', e => {
     return;
   }
   if (t.id === 'filtroConta') { ui.contaFiltro = t.value; filtrarContas(); return; }
+  if (t.dataset.famasel) { const S = famaSel(); if (t.checked) S[t.dataset.famasel] = S[t.dataset.famasel] || 0; else delete S[t.dataset.famasel]; render(true); return; }
+  if (t.id === 'famaAll') {
+    const S = famaSel(); document.querySelectorAll('[data-famasel]').forEach(ck => { const id = ck.dataset.famasel; if (t.checked) S[id] = S[id] || 0; else delete S[id]; });
+    render(true); return;
+  }
+  if (t.dataset.famaqtd) { const v = num(t.value); t.value = v ? fmt(v) : ''; return; }
   if (t.id === 'importar') {
     const f = t.files[0]; if (!f) return;
     f.text().then(async txt => {
@@ -1510,7 +1558,7 @@ document.addEventListener('submit', async e => {
     DB.pedidos.push({ id: uid(), tipo: 'nick', membroId: meu.id, clanId: meu.clanId, de: meu.nome, para: novo, por: eu.user, criado: Date.now(), status: 'pendente' });
     save('Pedido enviado para os admins'); render(); return;
   }
-  if (f.id === 'meFama' && meu) { meu.fama = num(fd.fama); save('Fama atualizada'); render(); return; }
+  if (f.id === 'meFama' && meu) { meu.fama = num(fd.fama); meu.famaEm = Date.now(); save('Fama atualizada'); render(); return; }
   if (f.id === 'meGab' && meu) { meu.gabinete = gabOf(fd.gabinete) ? fd.gabinete : ''; save('Gabinete atualizado'); render(); return; }
   if (f.dataset.novasenha) {
     const a = DB.admins.find(x => x.id === f.dataset.novasenha); if (!a || (a.id !== UID && !isMaster())) return;
@@ -1526,8 +1574,6 @@ document.addEventListener('submit', async e => {
   } else if (f.id === 'addCargo') {
     DB.cargos.push({ id: uid(), nome: fd.nome.trim(), icone: fd.icone, fama: num(fd.fama), lideranca: !!fd.lideranca, ordem: Math.max(0, ...DB.cargos.map(c => c.ordem)) + 1 });
     save('Cargo adicionado'); render();
-  } else if (f.id === 'addEnvio') {
-    registrarEnvio(DB.membros.find(m => m.id === fd.membroId), num(fd.qtd));
   } else if (f.id === 'addAviso') {
     const q = fd.quando ? new Date(fd.quando).getTime() : null;
     const a = { id: uid(), tipo: TIPOS[fd.tipo] ? fd.tipo : 'evento', titulo: fd.titulo.trim(), texto: (fd.texto || '').trim(),
